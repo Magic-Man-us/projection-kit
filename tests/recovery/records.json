@@ -1,0 +1,123 @@
+[
+  {
+    "model": "ticket",
+    "row": {
+      "key": "T2",
+      "topics": [
+        "😀",
+        ""
+      ],
+      "value": {
+        "title": "café é\n\"\\",
+        "labels": [
+          "A",
+          "B"
+        ],
+        "fields": {
+          "😀": "a",
+          "": "b"
+        }
+      }
+    },
+    "sha256": "0bfb88a84d8b23baacf10a8438f9f9ef45388922470ae2a0e7c5a16a49cf47fb"
+  },
+  {
+    "model": "ticket",
+    "row": {
+      "key": "T2",
+      "topics": [
+        "😀",
+        ""
+      ],
+      "value": {
+        "title": "café é\n\"\\",
+        "labels": [
+          "A",
+          "B"
+        ],
+        "fields": {
+          "😀": "a",
+          "": "b",
+          "note": null
+        }
+      }
+    },
+    "sha256": "16aadec04db44555829818deab94fd5d48b1a409441809a5fb8ad9674b845377"
+  },
+  {
+    "model": "incident",
+    "row": {
+      "key": "T2",
+      "topics": [
+        "ops"
+      ],
+      "value": {
+        "score": 0.0,
+        "samples": [
+          9007199254740991,
+          1,
+          -1
+        ],
+        "active": true
+      }
+    },
+    "sha256": "e5873966c7e96dab9b0d388d0adf723f28a0975538513f5621770c0c44ff52b6"
+  },
+  {
+    "model": "incident",
+    "row": {
+      "key": "T2",
+      "topics": [
+        "ops"
+      ],
+      "value": {
+        "score": -0.0,
+        "samples": [
+          9007199254740991,
+          1,
+          -1
+        ],
+        "active": true
+      }
+    },
+    "sha256": "e5873966c7e96dab9b0d388d0adf723f28a0975538513f5621770c0c44ff52b6"
+  },
+  {
+    "model": "incident",
+    "row": {
+      "key": "T2",
+      "topics": [
+        "ops"
+      ],
+      "value": {
+        "score": 1e-07,
+        "samples": [
+          9007199254740991,
+          1,
+          -1
+        ],
+        "active": true
+      }
+    },
+    "sha256": "c4c30c6febdf3e9f971af99755ce6879c289d47609fd013c5e97d443d7427032"
+  },
+  {
+    "model": "incident",
+    "row": {
+      "key": "T2",
+      "topics": [
+        "ops"
+      ],
+      "value": {
+        "score": 0.125,
+        "samples": [
+          9007199254740991,
+          1,
+          -1
+        ],
+        "active": true
+      }
+    },
+    "sha256": "b4555f0deaea23576dfa082daa9798f6b5608ea9dd6c09d47299579ecaede1c1"
+  }
+]

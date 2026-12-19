@@ -1,0 +1,18 @@
+# Projection Kit
+
+> Projection Kit keeps a local SQLite copy of the records each user can access. The Python app defines the Pydantic models and access rules.
+
+## Start here
+
+- [LLM quickstart](docs/llm-quickstart.md) Choose an integration path based on what the application already owns.
+- [Getting started](docs/getting-started.md) Install the wheel and verify the demo output.
+- [Custom models and adapters](docs/models-and-adapters.md) Map private inputs to public records and choose a destination.
+- [Sources](docs/ingestion.md) Connect an API, database or application writer.
+- [Clients](docs/clients.md) Compare Python workspace support with experimental TypeScript reads and writes.
+- [Runnable demo](examples/demo.py) Follow one record through publication, live updates and reconnect.
+
+## Reference
+
+- [Python API](docs/reference.md) Check imports, installation extras and the HTTP contract.
+- [Configuration](docs/configuration.md) Find defaults, units and precedence.
+- [Troubleshooting](docs/troubleshooting.md) Diagnose failures by symptom.

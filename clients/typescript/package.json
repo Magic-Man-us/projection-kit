@@ -1,0 +1,22 @@
+{
+  "name": "@projection-kit/client",
+  "private": true,
+  "license": "Apache-2.0",
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "npm run generate && npm run check && node --test test/*.test.ts",
+    "generate": "node generate.mjs"
+  },
+  "dependencies": {
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "eventsource-parser": "^3.1.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "json-schema-to-typescript": "^15.0.4",
+    "typescript": "^5.9.3"
+  }
+}

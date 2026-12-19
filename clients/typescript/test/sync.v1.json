@@ -1,0 +1,381 @@
+{
+  "cases": {
+    "already applied": {
+      "data": {
+        "removes": [],
+        "start": 0,
+        "through": {
+          "binding": "demo",
+          "seq": 1
+        },
+        "upserts": [
+          {
+            "key": "T1",
+            "topics": [
+              "payments"
+            ],
+            "value": {
+              "status": "old"
+            }
+          }
+        ]
+      },
+      "request_id": "demo",
+      "resume": {
+        "cursor": {
+          "binding": "demo",
+          "seq": 1
+        },
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "backwards": {
+      "data": {
+        "removes": [],
+        "start": 3,
+        "through": {
+          "binding": "demo",
+          "seq": 2
+        },
+        "upserts": [
+          {
+            "key": "T1",
+            "topics": [
+              "payments"
+            ],
+            "value": {
+              "status": "early"
+            }
+          }
+        ]
+      },
+      "request_id": "demo",
+      "resume": {
+        "cursor": {
+          "binding": "demo",
+          "seq": 2
+        },
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "bad replay receipt": {
+      "data": {
+        "removes": [],
+        "start": 0,
+        "through": {
+          "binding": "demo",
+          "seq": 1
+        },
+        "upserts": [
+          {
+            "key": "T1",
+            "topics": [
+              "payments"
+            ],
+            "value": {
+              "status": "old"
+            }
+          }
+        ]
+      },
+      "request_id": "demo",
+      "resume": {
+        "cursor": {
+          "binding": "demo",
+          "seq": 2
+        },
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "crossed replay": {
+      "data": {
+        "removes": [],
+        "start": 0,
+        "through": {
+          "binding": "other",
+          "seq": 1
+        },
+        "upserts": [
+          {
+            "key": "T1",
+            "topics": [
+              "payments"
+            ],
+            "value": {
+              "status": "old"
+            }
+          }
+        ]
+      },
+      "request_id": "demo",
+      "resume": {
+        "cursor": {
+          "binding": "other",
+          "seq": 1
+        },
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "current heartbeat": {
+      "data": {
+        "removes": [],
+        "start": 1,
+        "through": {
+          "binding": "demo",
+          "seq": 1
+        },
+        "upserts": []
+      },
+      "request_id": "demo",
+      "resume": {
+        "cursor": {
+          "binding": "demo",
+          "seq": 1
+        },
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "duplicate": {
+      "data": {
+        "removes": [
+          "T1"
+        ],
+        "start": 1,
+        "through": {
+          "binding": "demo",
+          "seq": 2
+        },
+        "upserts": [
+          {
+            "key": "T1",
+            "topics": [
+              "payments"
+            ],
+            "value": {
+              "status": "done"
+            }
+          }
+        ]
+      },
+      "request_id": "demo",
+      "resume": {
+        "cursor": {
+          "binding": "demo",
+          "seq": 2
+        },
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "empty replacement": {
+      "data": {
+        "removes": [],
+        "start": null,
+        "through": {
+          "binding": "demo",
+          "seq": 2
+        },
+        "upserts": []
+      },
+      "request_id": "demo",
+      "resume": {
+        "cursor": {
+          "binding": "demo",
+          "seq": 2
+        },
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "gap": {
+      "data": {
+        "removes": [],
+        "start": 2,
+        "through": {
+          "binding": "demo",
+          "seq": 3
+        },
+        "upserts": [
+          {
+            "key": "T1",
+            "topics": [
+              "payments"
+            ],
+            "value": {
+              "status": "late"
+            }
+          }
+        ]
+      },
+      "request_id": "demo",
+      "resume": {
+        "cursor": {
+          "binding": "demo",
+          "seq": 3
+        },
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "largest exact revision": {
+      "data": {
+        "removes": [],
+        "start": 1,
+        "through": {
+          "binding": "demo",
+          "seq": 9007199254740991
+        },
+        "upserts": [
+          {
+            "key": "T1",
+            "topics": [
+              "payments"
+            ],
+            "value": {
+              "status": "last"
+            }
+          }
+        ]
+      },
+      "request_id": "demo",
+      "resume": {
+        "cursor": {
+          "binding": "demo",
+          "seq": 9007199254740991
+        },
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "old heartbeat": {
+      "data": {
+        "removes": [],
+        "start": 0,
+        "through": {
+          "binding": "demo",
+          "seq": 0
+        },
+        "upserts": []
+      },
+      "request_id": "demo",
+      "resume": {
+        "cursor": {
+          "binding": "demo",
+          "seq": 0
+        },
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "remove": {
+      "data": {
+        "removes": [
+          "T1"
+        ],
+        "start": 1,
+        "through": {
+          "binding": "demo",
+          "seq": 2
+        },
+        "upserts": []
+      },
+      "request_id": "demo",
+      "resume": {
+        "cursor": {
+          "binding": "demo",
+          "seq": 2
+        },
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    "update": {
+      "data": {
+        "removes": [],
+        "start": 1,
+        "through": {
+          "binding": "demo",
+          "seq": 2
+        },
+        "upserts": [
+          {
+            "key": "T1",
+            "topics": [
+              "payments"
+            ],
+            "value": {
+              "status": "done"
+            }
+          }
+        ]
+      },
+      "request_id": "demo",
+      "resume": {
+        "cursor": {
+          "binding": "demo",
+          "seq": 2
+        },
+        "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    }
+  },
+  "expected": {
+    "already applied": {
+      "seq": 1,
+      "status": "op\u00e9n"
+    },
+    "backwards": null,
+    "bad replay receipt": null,
+    "crossed replay": null,
+    "current heartbeat": {
+      "seq": 1,
+      "status": "op\u00e9n"
+    },
+    "duplicate": null,
+    "empty replacement": {
+      "seq": 2,
+      "status": null
+    },
+    "gap": null,
+    "largest exact revision": {
+      "seq": 9007199254740991,
+      "status": "last"
+    },
+    "old heartbeat": {
+      "seq": 1,
+      "status": "op\u00e9n"
+    },
+    "remove": {
+      "seq": 2,
+      "status": null
+    },
+    "update": {
+      "seq": 2,
+      "status": "done"
+    }
+  },
+  "snapshot": {
+    "data": {
+      "removes": [],
+      "start": null,
+      "through": {
+        "binding": "demo",
+        "seq": 1
+      },
+      "upserts": [
+        {
+          "key": "T1",
+          "topics": [
+            "payments"
+          ],
+          "value": {
+            "status": "op\u00e9n"
+          }
+        }
+      ]
+    },
+    "request_id": "demo",
+    "resume": {
+      "cursor": {
+        "binding": "demo",
+        "seq": 1
+      },
+      "signature": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  },
+  "version": 1
+}
