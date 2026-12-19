@@ -2,16 +2,22 @@ import asyncio
 import os
 import unittest
 from contextlib import closing
+from pathlib import Path
+from time import perf_counter
 
 import pytest
 
 from examples.load import main, verify
 from examples.load_metrics import Latency
 from examples.tickets import Ticket, edit
-from projection_kit import Scope
+from projection_kit import Row, Scope
+from projection_kit.catalog import Catalog
 from projection_kit.engine import Engine
 from projection_kit.journal import Journal
+from projection_kit.models import Cursor, Frame
+from projection_kit.query import View, configure_indexes
 from projection_kit.replica import Replica
+from tests.support.workspace import Selection, session
 
 
 @pytest.mark.unit
@@ -63,3 +69,68 @@ def test_sustained(groups: int, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LOAD_GROUPS", str(groups))
     monkeypatch.setenv("LOAD_SECONDS", os.getenv("LOAD_SECONDS", "1800"))
     asyncio.run(main())
+
+
+@pytest.mark.integration
+@pytest.mark.benchmark
+def test_delta_behind_local_read(tmp_path: Path) -> None:
+    """Isolate worker contention from the network, snapshot and index build times."""
+
+    def ticket(key: str, status: str) -> Row[Ticket]:
+        return Row[Ticket](key=key, topics=frozenset({"ci"}), value=Ticket(status=status))
+
+    async def check() -> None:
+        client = session("https://test", tmp_path)
+        repo = client.subscribe("tickets", Ticket, Selection(team="ci"))
+        catalog = Catalog.from_model(Ticket, include={"status"})
+        view = View(sort="status", limit=50)
+        rows = 20_000
+
+        async def page(started: asyncio.Event) -> tuple[Row[Ticket], ...]:
+            started.set()
+            return await repo.read(view)
+
+        def commit(delta: Frame[Ticket]) -> float:
+            before = perf_counter()
+            repo._replica.apply(delta)
+            return before
+
+        # Open the real file and worker without starting the HTTP stream.
+        async with asyncio.timeout(30), client._stack:
+            await client._open()
+            previous = ticket("hot", "a0")
+            snapshot = Frame[Ticket](
+                start=None,
+                through=Cursor(binding="ci", seq=0),
+                upserts=(previous, *(ticket(str(i), "open") for i in range(rows - 1))),
+            )
+            await client._call(repo._replica.apply, snapshot)
+            client._confirm("tickets", 0, catalog, repaired=False)
+            seq = 0
+            for indexes in [(), ("status",)]:
+                await client._call(configure_indexes, repo._replica, catalog, indexes)
+                wait, total = Latency(), Latency()
+                for _ in range(20):
+                    seq += 1
+                    current = ticket("hot", f"a{seq}")
+                    delta = Frame[Ticket](
+                        start=seq - 1,
+                        through=Cursor(binding="ci", seq=seq),
+                        upserts=(current,),
+                    )
+                    started = asyncio.Event()
+
+                    async with asyncio.TaskGroup() as tasks:
+                        read = tasks.create_task(page(started))
+                        await started.wait()
+                        queued = perf_counter()
+                        applying = await client._call(commit, delta)
+                        wait.add((applying - queued) * 1000)
+                        total.add((perf_counter() - queued) * 1000)
+                    client._confirm("tickets", seq, catalog, repaired=False)
+                    assert len(read.result()) == view.limit and read.result()[0] == previous
+                    assert await repo.get("hot") == current
+                    previous = current
+                print(f"{rows=} {indexes=} queue={wait.summary()} total={total.summary()}")
+
+    asyncio.run(check())

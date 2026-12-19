@@ -18,9 +18,9 @@ from projection_kit._sync.fingerprint import fingerprint
 from projection_kit._sync.merkle import key_prefix
 from projection_kit.client import ReplicaGroup, destination
 from projection_kit.engine import Engine
-from projection_kit.errors import ReplayError
+from projection_kit.errors import ReplayError, StorageError
 from projection_kit.journal import Journal
-from projection_kit.models import Resume, Row
+from projection_kit.models import Chunk, Resume, Row
 from projection_kit.observability import Telemetry
 from projection_kit.replica import Replica
 from tests.support.merkle_reference import SCOPE, replica_tree
@@ -56,6 +56,49 @@ def test_small_snapshot_reason() -> None:
             assert data and "offer_cost" in str(data) and "private-id" not in str(data)
     finally:
         provider.shutdown()
+
+
+def test_delta_updates_in_place_without_clearing_idle_staging() -> None:
+    with Journal(Ticket) as journal, Replica(Ticket) as local:
+        engine = Engine(journal)
+        engine.apply([edit("one", 1, "open"), edit("two", 1, "open")])
+        local.apply(engine.sync(SCOPE))
+        before = dict(local.db.execute("SELECT key,rowid FROM items"))
+
+        engine.apply([edit("one", 2, "done")])
+        statements: list[str] = []
+        local.db.set_trace_callback(statements.append)
+        local.apply(engine.sync(SCOPE, local.cursor))
+        local.db.set_trace_callback(None)
+        assert not any(
+            s.startswith(("DELETE FROM transfer", "DELETE FROM staged")) for s in statements
+        )
+        assert dict(local.db.execute("SELECT key,rowid FROM items")) == before
+        assert local.get("one") == edit("one", 2, "done").row
+        assert list(local.db.execute("SELECT prefix FROM repair_dirty")) == [(key_prefix("one"),)]
+
+
+def test_only_a_committed_delta_discards_an_interrupted_snapshot() -> None:
+    with Journal(Ticket) as journal, Replica(Ticket) as local:
+        engine = Engine(journal)
+        engine.apply([edit("one", 1, "open")])
+        local.apply(engine.sync(SCOPE))
+        engine.apply([edit("one", 2, "done")])
+        delta = engine.sync(SCOPE, local.cursor)
+        pending = Chunk(snapshot="s", index=0, final=False)
+        local.apply(engine.sync(SCOPE).model_copy(update={"chunk": pending}))
+        local.db.execute(
+            "CREATE TEMP TRIGGER fail BEFORE INSERT ON progress BEGIN SELECT RAISE(ABORT,'fail'); END"
+        )
+        with pytest.raises(StorageError):
+            local.apply(delta)
+        assert local.db.execute("SELECT key FROM staged").fetchone() == ("one",)
+        assert local.get("one") == edit("one", 1, "open").row
+        local.db.execute("DROP TRIGGER fail")
+        local.apply(delta)
+        assert local.db.execute("SELECT 1 FROM transfer").fetchone() is None
+        assert local.db.execute("SELECT 1 FROM staged").fetchone() is None
+        assert local.get("one") == edit("one", 2, "done").row
 
 
 def test_applied_changes_do_not_consume_proof_budget() -> None:

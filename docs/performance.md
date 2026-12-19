@@ -2,6 +2,28 @@
 
 Runs dated 2026-12-12 unless otherwise indicated. These are local development observations from one Linux workspace. They are unsuitable as production latency promises.
 
+## Local SQLite pages
+
+Run `python -m pytest -qs --run-benchmarks tests/benchmarks/test_local_queries.py tests/benchmarks/test_load.py -k "local_pages or delta_behind_local_read"` with the development dependencies. [Page reads](../tests/benchmarks/test_local_queries.py) compare equal results on one file-backed replica. [Worker contention](../tests/benchmarks/test_load.py) queues one update behind a sorted read on a single workspace with idle transport.
+
+On 2026-12-19, CPython 3.12.16 and SQLite 3.55.0 read 50 open tickets at a time, newest first. One in five rows matched. These are median milliseconds across seven warm reads. Index construction and finding the prior page are outside the timings. The cursor starts from the last row already displayed.
+
+| Query | 10,000 rows | 100,000 rows |
+| --- | ---: | ---: |
+| First page, no field index | 8.41 | 86.34 |
+| First page, sort field only | 0.58 | 0.49 |
+| First page, separate filter and sort indexes | 3.63 | 36.01 |
+| First page, [compound index](workspace.md#index-frequently-queried-fields) | 0.20 | 0.21 |
+| Skip 1,500 or 15,000 matches, separate indexes | 5.29 | 109.16 |
+| Same offset, compound index | 0.33 | 1.31 |
+| Same page by position, compound index | 0.24 | 0.23 |
+
+The sort-only plan worked well because matches were frequent. The compound index also stores the JSON types of equality fields so SQLite can check types while skipping rows. Use the actual distribution of your data to decide whether the extra storage and write cost are worthwhile.
+
+On 20,000 rows, 20 updates waited a median 10.3 ms behind an unindexed sort and 0.4 ms behind an indexed sort. These timings exclude network delivery. The [watch tests](../tests/workspace/test_workspace.py) count SQL reads and check that overlapping consumers receive independent models.
+
+**Startup remains a separate cost.** The [100-client startup check](../tests/benchmarks/test_workspace_startup.py) verified all 2,000 authorized rows per client. With other tests running, 22 of 100 clients exceeded the default 30-second cold wait. In isolation 14 exceeded it (p95 wait 34.04 s). All completed within the retry window. Neither run missed a resume deadline (isolated p95 wait 1.51 s). These runs used local disposable PostgreSQL and file-backed replicas. They do not isolate the cause of cold-start delays or compare identical machines with previous runs.
+
 ## Shared SQL delivery and bulk reads
 
 On 2026-12-13 we compared installed wheels before and after deferred decoding on Linux with CPython 3.12, temporary storage on tmpfs and `MALLOC_ARENA_MAX=1`. PostgreSQL used fsync off. These synthetic loopback measurements include the Python server and clients together, excluding the database process. The host was shared and timings varied.

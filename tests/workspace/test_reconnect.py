@@ -13,6 +13,7 @@ from pydantic import BaseModel, model_validator
 
 from examples.tickets import Ticket, edit
 from projection_kit import ProjectionError
+from projection_kit.catalog import LocalIndex
 from projection_kit.client import ReplicaGroup
 from projection_kit.models import Chunk, Contract, Cursor, Frame, Resume
 from projection_kit.observability import Telemetry, telemetry
@@ -134,7 +135,12 @@ def test_reconnect_offline_reads_and_invalid_cursor(tmp_path: Path, changed: boo
 
         async with asyncio.timeout(6):
             client = session()
-            local = client.subscribe("tickets", Ticket, query)
+            local = client.subscribe(
+                "tickets",
+                Ticket,
+                query,
+                indexes=(LocalIndex(fields=("status",), direction="desc"),),
+            )
             query.team = "changed"
             with (
                 patch("projection_kit.workspace.ReplicaGroup", wraps=ReplicaGroup) as groups,
@@ -144,6 +150,8 @@ def test_reconnect_offline_reads_and_invalid_cursor(tmp_path: Path, changed: boo
             ):
                 async with client:
                     await client.wait_until_ready()
+                    plan = await local.explain(View(sort="status", direction="desc"))
+                    assert any("pk_field_" in step for step in plan)
                     assert len(await local.read()) == 1
                     assert await local.get("missing") is None
                     disconnect.set()

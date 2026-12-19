@@ -4,14 +4,14 @@ from collections.abc import Iterator, Set
 from contextlib import contextmanager
 from typing import Annotated, Literal, Self
 
-from pydantic import AfterValidator, BaseModel, Field, StrictStr, model_validator
+from pydantic import AfterValidator, BaseModel, Field, StrictStr, field_validator, model_validator
 from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
 from pydantic_core import core_schema
 
 from ._sync.identity import uses_serialization_aliases
 from .models import Contract, Key
 
-__all__ = ["Catalog", "FilterField", "Kind", "Operator"]
+__all__ = ["Catalog", "FilterField", "Kind", "LocalIndex", "Operator"]
 
 Operator = Literal["eq", "ne", "lt", "lte", "gt", "gte", "contains", "in", "is_null"]
 
@@ -115,28 +115,58 @@ def _schema(model: type[BaseModel]) -> JsonSchemaValue:
     return model.model_json_schema(mode="serialization", schema_generator=_StoredSchema)
 
 
-def _validate_paths(model: type[BaseModel], paths: tuple[str, ...]) -> None:
-    """Check subscription paths locally. Only the host catalog can narrow mixed scalar types."""
-    schema = _schema(model)
-    for key in paths:
-        if not any(_scalar_kinds(schema, key)):
-            raise ValueError(f"{key}: expected a scalar field")
-
-
 _FieldPath = Annotated[
     StrictStr, Field(pattern=r"^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*$")
 ]
 
 
-def _distinct_indexes(paths: tuple[str, ...]) -> tuple[str, ...]:
-    if len(set(paths)) != len(paths):
+class LocalIndex(Contract):
+    """Index equality fields followed by a sort field and the implicit ascending row key.
+
+    Args:
+        fields: Distinct serialized catalog paths in index order. Use one path
+            for a directional sort or put equality filters first.
+        direction: Order of the last field, ascending by default.
+    """
+
+    fields: tuple[_FieldPath, ...] = Field(min_length=1)
+    direction: Literal["asc", "desc"] = "asc"
+
+    @field_validator("fields", mode="before")
+    @classmethod
+    def _ordered(cls, value: object) -> object:
+        # Plans loaded from YAML supply lists. Never infer column order from a set.
+        return tuple(value) if isinstance(value, list) else value
+
+    @model_validator(mode="after")
+    def _unique(self) -> Self:
+        if len(set(self.fields)) != len(self.fields):
+            raise ValueError("duplicate index field")
+        return self
+
+
+def _index_spec(index: str | LocalIndex) -> LocalIndex:
+    return LocalIndex(fields=(index,)) if isinstance(index, str) else index
+
+
+def _distinct_indexes(paths: tuple[str | LocalIndex, ...]) -> tuple[str | LocalIndex, ...]:
+    if len({_index_spec(path) for path in paths}) != len(paths):
         raise ValueError("duplicate index field")
     return paths
 
 
 _IndexPaths = Annotated[
-    tuple[_FieldPath, ...], Field(strict=False), AfterValidator(_distinct_indexes)
+    tuple[_FieldPath | LocalIndex, ...], Field(strict=False), AfterValidator(_distinct_indexes)
 ]
+
+
+def _validate_paths(model: type[BaseModel], paths: _IndexPaths) -> None:
+    """Check subscription paths locally. Only the host catalog can narrow mixed scalar types."""
+    schema = _schema(model)
+    for index in paths:
+        for key in _index_spec(index).fields:
+            if not any(_scalar_kinds(schema, key)):
+                raise ValueError(f"{key}: expected a scalar field")
 
 
 class FilterField(Contract):

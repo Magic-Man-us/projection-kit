@@ -17,7 +17,7 @@ class DatasetSettings(_WriterOptions):
         enabled: Include this dataset in the active plan. Defaults to True.
         snapshot_limit: Optional concurrent SQL snapshot cap for this dataset.
             The host server limit remains the upper bound. Omit for SQLite.
-        indexes: Distinct serialized paths for the workspace's SQLite replica.
+        indexes: Serialized paths or LocalIndex definitions for the workspace replica.
         polling: Request spacing, scan cadence, overlap and checkpoint policy.
         capacity: Number of recent changes retained in memory.
         retention: Number of changes kept in the durable journal.

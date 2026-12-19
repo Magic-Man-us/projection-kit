@@ -59,7 +59,7 @@ During stabilization the ten root imports above and the following module exports
 | `adapters` | `ModelAdapter` |
 | `api` | `Authorize`, `Channel`, `ErrorEnvelope`, `Identify`, `ProjectedError`, `ProjectedResponse`, `RequestEnvelope`, `ResponseEnvelope`, `channel`, `create_app`, `create_multiplex_app` |
 | `backend` | `SQLite`, `Server`, `Settings`, `open_projection` |
-| `catalog` | `Catalog`, `FilterField`, `Kind`, `Operator` |
+| `catalog` | `Catalog`, `FilterField`, `Kind`, `LocalIndex`, `Operator` |
 | `client` | `ReplicaGroup`, `destination` |
 | `destinations` | `Destination`, `deliver` |
 | `documents` | `DocumentRepository`, `Mutation`, `PruneResult`, `RetentionPolicy`, `WriteReceipt`, `WriteRequest` |
@@ -76,7 +76,7 @@ During stabilization the ten root imports above and the following module exports
 | `plans` | `DatasetPlan`, `DatasetSettings` |
 | `polling` | `PollSettings`, `Poller`, `PollingJob`, `RequestSource`, `RetryDelay`, `SnapshotPoller`, `SnapshotSource`, `Source`, `run_polling` |
 | `postgresql` | `PostgreSQLDestination` |
-| `query` | `Group`, `Predicate`, `View`, `compile_view`, `configure_indexes`, `read` |
+| `query` | `Group`, `PagePosition`, `Predicate`, `View`, `compile_view`, `configure_indexes`, `explain`, `read` |
 | `registry` | `ProjectionRegistry` |
 | `replica` | `Replica` |
 | `sql` | `SqlProjection`, `database`, `install`, `writer` |
