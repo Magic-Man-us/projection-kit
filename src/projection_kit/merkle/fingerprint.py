@@ -5,12 +5,15 @@ import json
 import math
 import struct
 from time import perf_counter
+from typing import Any
 
 from pydantic import BaseModel
 
 from ..contracts.identity import validate_numbers
 from ..contracts.models import Row
 from ..observability.signals import telemetry
+
+__all__: tuple[str, ...] = ()
 
 _json = json.JSONEncoder(ensure_ascii=False)
 
@@ -38,18 +41,18 @@ def fingerprint[T: BaseModel](row: Row[T]) -> str:
     return fingerprint_value(row)[0]
 
 
-def fingerprint_value[T: BaseModel](row: Row[T]) -> tuple[str, object]:
+def fingerprint_value[T: BaseModel](row: Row[T]) -> tuple[str, dict[str, Any]]:
     """Share one JSON projection between the portable and Python digests."""
     payload = row.model_dump(mode="json", round_trip=True, warnings="error")
     value = payload["value"]
-    return _digest(payload["key"], row.topics, value).hex(), value
+    return _digest(payload["key"], row.topics, value).hex(), payload
 
 
 def _digest(key: str, topics: frozenset[str], value: object) -> bytes:
     started = perf_counter()
     record = [key, sorted(topics, key=_order), value]
     digest = hashlib.sha256(b"projection-kit/leaf/v1\0" + _encode(record).encode()).digest()
-    telemetry().seconds("fingerprint", perf_counter() - started)
+    telemetry()._seconds("fingerprint", perf_counter() - started)
     return digest
 
 

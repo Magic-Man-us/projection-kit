@@ -12,7 +12,7 @@ from time import perf_counter
 
 from opentelemetry import metrics, trace
 
-from projection_kit.observability.signals import Count, Telemetry
+from projection_kit.observability.signals import Telemetry, _Count
 
 
 class Latency:
@@ -60,16 +60,16 @@ class LoadMetrics(Telemetry):
         self.overflows = 0
         self.replay: Counter[str] = Counter()
 
-    def count(self, name: Count, value: int = 1, **labels: str) -> None:
+    def _count(self, name: _Count, value: int = 1, **labels: str) -> None:
         if name == "replay":
             self.replay[labels["source"]] += value
         elif name == "overflows":
             self.overflows += value
-        super().count(name, value, **labels)
+        super()._count(name, value, **labels)
 
-    def subscribers(self, delta: int) -> None:
+    def _subscribers(self, delta: int) -> None:
         self.active += delta
-        super().subscribers(delta)
+        super()._subscribers(delta)
 
     def sample(self, phase: str, **fields: object) -> None:
         try:

@@ -13,7 +13,7 @@ from pydantic import BaseModel, JsonValue, RootModel, TypeAdapter, ValidationErr
 
 from ..configuration.defaults import valid_duration
 from ..configuration.plans import DatasetPlan
-from ..configuration.timing import DEFAULT_STREAM, StreamSettings
+from ..configuration.timing import DEFAULT_STREAM, StreamSettings, require_timing
 from ..contracts.catalog import Catalog, IndexPaths, validate_paths
 from ..contracts.errors import (
     ProjectionError,
@@ -27,7 +27,7 @@ from ..observability.signals import duration, telemetry
 from ..query.models import View
 from ..query.sqlite import SharedRows, apply_indexes, explain, index_paths, read, read_shared
 from ..recovery.protocol import Answer
-from ..replica.group import Destination, ReplicaGroup, bind_destination, query_data
+from ..replica.group import BoundReplica, ReplicaGroup, bind_destination, query_data
 from ..replica.sqlite import Replica
 from ..synchronization.tasks import finish
 from . import worker
@@ -76,7 +76,7 @@ class LocalRepository[T: BaseModel]:
         self._replica: Replica[T]
         self._watch_reads: dict[tuple[asyncio.Event, bytes], SharedRows] = {}
 
-        def bind(stack: ExitStack) -> Destination:
+        def bind(stack: ExitStack) -> BoundReplica:
             self._replica = stack.enter_context(Replica(model, path))
             install = partial(worker.bulk_reads.slot, lambda: self.status in TERMINAL)
             return bind_destination(name, query, self._replica, install)
@@ -322,10 +322,10 @@ class ProjectionClient:
         self._identity = identity if isinstance(identity, str) else identity.model_dump(mode="json")
         self._directory = directory
         self._http_factory = http_factory
-        self._timing = timing
+        self._timing = require_timing(timing)
         self._configured = None if plan is None else plan.active
         self._channels: dict[str, Channel] = {}
-        self._targets: dict[str, Destination] = {}
+        self._targets: dict[str, BoundReplica] = {}
         self._changed = asyncio.Event()
         self._stack = AsyncExitStack()
         self._worker = worker.ReplicaWorker()
@@ -517,7 +517,7 @@ class ProjectionClient:
             # A denial can end the background session before its error is observed.
             await self._cleanup
 
-    async def _clear(self, targets: dict[str, Destination]) -> None:
+    async def _clear(self, targets: dict[str, BoundReplica]) -> None:
         """Attempt every denied replica before releasing the worker.
 
         Shutdown may race with denial. Keep the cleanup task reachable until it
@@ -587,7 +587,7 @@ class ProjectionClient:
                         return
                     await self._changed.wait()
 
-    def _active(self) -> dict[str, Destination]:
+    def _active(self) -> dict[str, BoundReplica]:
         return {n: d for n, d in self._targets.items() if self._channels[n].status not in TERMINAL}
 
     async def _run(self, http: httpx.AsyncClient) -> None:
@@ -640,7 +640,7 @@ class ProjectionClient:
         self,
         http: httpx.AsyncClient,
         group: ReplicaGroup,
-        targets: dict[str, Destination],
+        targets: dict[str, BoundReplica],
         rid: str,
     ) -> str | None:
         """Consume one stream and return the name of any incompatible row model.
@@ -757,7 +757,7 @@ class ProjectionClient:
         return plans
 
     async def _accepted(
-        self, response: httpx.Response, rid: str, targets: dict[str, Destination]
+        self, response: httpx.Response, rid: str, targets: dict[str, BoundReplica]
     ) -> bool:
         """Decide whether the caller may consume the SSE body.
 
@@ -789,7 +789,7 @@ class ProjectionClient:
                 raise ReplayError("unexpected cursor rejection")
             self._reset.add(error.projection)
             self._state(error.projection, "connecting")
-            await self._worker.call(targets[error.projection].clear)
+            await self._worker.call(targets[error.projection]._clear)
             return False
         if _retryable_response(response):
             return False
@@ -797,7 +797,7 @@ class ProjectionClient:
         return True
 
     def _failed(self, failure: ProjectedError) -> None:
-        if failure.retryable and failure.code == "unavailable":
+        if failure._retry_channel:
             self._state(failure.projection, "offline")
         elif failure.code in ("unauthorized", "access_changed"):
             self._state(failure.projection, "denied")
@@ -820,6 +820,6 @@ class ProjectionClient:
         if self._ready_started is not None and all(
             c.status == "ready" for c in self._channels.values()
         ):
-            telemetry().seconds("workspace_ready", perf_counter() - self._ready_started)
+            telemetry()._seconds("workspace_ready", perf_counter() - self._ready_started)
             self._ready_started = None
         self._delay = self._timing.retry_initial

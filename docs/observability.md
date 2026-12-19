@@ -171,6 +171,10 @@ Repeated operational warnings and errors with matching logger, severity, event, 
 
 ## Audit policy
 
+A retryable channel interruption can emit an error event while the request continues. When the stream recovers and finishes normally the request outcome is `complete`. A terminal channel error remains visible even when other channels finish. An unmatched repair answer and an invalid resume cursor both return HTTP 409. The former records `invalid` and the latter records `invalid_cursor`.
+
+Use `trace_id` for trace correlation. The package no longer emits a duplicate `projection_trace` field.
+
 Both `create_app` and `create_multiplex_app` accept `audit_sink=None` to skip audit events and query argument inspection. The default uses `projection_kit.audit` when INFO is enabled at request start. A custom callback receives events independently of logger levels. To use your own logger, pass this function as `audit_sink=write_audit`.
 
 ```python

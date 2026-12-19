@@ -214,6 +214,13 @@ def test_typed_repair_uses_one_json_projection() -> None:
     result = repair_digest(row, True)
     assert calls == [2]
     assert result == repair_digest(row, True, fingerprint(row))
+    for typed in (True, False):
+        expected = row.model_dump_json(round_trip=True).encode()
+        calls.clear()
+        index = Index.build(SCOPE, [row], typed)
+        assert calls == [2]
+        assert index.payload("k") == expected
+        assert index.buckets[key_prefix("k")]["k"][0] == repair_digest(row, typed)
 
 
 def test_adaptive_round_trip(monkeypatch: pytest.MonkeyPatch) -> None:

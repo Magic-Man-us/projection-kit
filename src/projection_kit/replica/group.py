@@ -1,5 +1,6 @@
 """A request and its typed local destinations. See workspace for managed streaming and retries."""
 
+from abc import ABC, abstractmethod
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
@@ -14,20 +15,36 @@ from ..observability.signals import duration
 from ..recovery.protocol import Answer, ExchangeId, Offer, Patch
 from .sqlite import Replica
 
-__all__ = ["ReplicaGroup", "destination"]
+__all__ = ["ReplicaBinding", "ReplicaGroup", "destination"]
+
+
+class ReplicaBinding(ABC):
+    """An opaque registration from destination() for one ReplicaGroup."""
+
+    __slots__ = ()
+
+    @property
+    @abstractmethod
+    def name(self) -> str:
+        """Subscribed dataset name bound to the open local replica."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
-class Destination:
-    name: str
-    request: type[BaseModel]
-    selection: Callable[[], BaseModel]
-    response: type[BaseModel]
-    commit: Callable[[BaseModel], bool | None]
-    clear: Callable[[], None]
-    answer: Callable[[Offer], Answer]
-    repair: Callable[[Offer, str | bytes], Cursor]
-    discard_staging: Callable[[], None]
+class BoundReplica(ReplicaBinding):
+    _name: str
+    _request: type[BaseModel]
+    _selection: Callable[[], BaseModel]
+    _response: type[BaseModel]
+    _commit: Callable[[BaseModel], bool]
+    _clear: Callable[[], None]
+    _answer: Callable[[Offer], Answer]
+    _repair: Callable[[Offer, str | bytes], Cursor]
+    _discard_staging: Callable[[], None]
+
+    @property
+    def name(self) -> str:
+        return self._name
 
 
 def query_data(query: BaseModel) -> RootModel[JsonValue]:
@@ -42,7 +59,7 @@ def query_data(query: BaseModel) -> RootModel[JsonValue]:
 
 def destination[T: BaseModel, Q: BaseModel](
     name: str, query: Q, replica: Replica[T]
-) -> Destination:
+) -> ReplicaBinding:
     """Register one replica for the lifetime of one identity and query.
 
     Args:
@@ -64,7 +81,7 @@ def bind_destination[T: BaseModel](
     query: RootModel[JsonValue],
     replica: Replica[T],
     snapshot_slot: Callable[[], AbstractContextManager[None]] = nullcontext,
-) -> Destination:
+) -> BoundReplica:
     request, response = schemas(name, type(query), replica.model)
 
     def selection() -> BaseModel:
@@ -88,7 +105,7 @@ def bind_destination[T: BaseModel](
         replica._repair(offer, patch)
         return patch.resume.cursor
 
-    return Destination(
+    return BoundReplica(
         name,
         request,
         selection,
@@ -114,16 +131,21 @@ class ReplicaGroup:
             Call request() again on reconnect to use their committed receipts.
 
     Raises:
+        TypeError: A registration did not come from destination().
         ValueError: No destinations were supplied or channel names repeat.
     """
 
-    def __init__(self, *destinations: Destination):
-        self._targets = {d.name: d for d in destinations}
+    def __init__(self, *destinations: ReplicaBinding):
+        self._targets: dict[str, BoundReplica] = {}
+        for binding in destinations:
+            if not isinstance(binding, BoundReplica):
+                raise TypeError("use destination() to register each replica")
+            self._targets[binding.name] = binding
         if not destinations or len(self._targets) != len(destinations):
             raise ValueError("expected distinct destinations")
-        self._request = request_model([d.request for d in destinations])
+        self._request = request_model([d._request for d in self._targets.values()])
         self._responses: TypeAdapter[BaseModel] = TypeAdapter(
-            tagged([d.response for d in destinations])
+            tagged([d._response for d in self._targets.values()])
         )
         self._offers: dict[str, Offer] = {}
         self._active: set[str] = set()
@@ -160,7 +182,7 @@ class ReplicaGroup:
                 live=live,
                 include_catalog=include_catalog,
                 retry_channels=retry_channels,
-                subscriptions=[d.selection() for d in self._targets.values()],
+                subscriptions=[d._selection() for d in self._targets.values()],
             )
         )
         self.last_commit = None
@@ -196,8 +218,8 @@ class ReplicaGroup:
             self._check(message.request_id, message.projection)
             # Even the first staged snapshot chunk supersedes a pending offer.
             self._offers.pop(message.projection, None)
-            accepted = self._targets[message.projection].commit(message)
-            if accepted is not False and message.resume is not None:
+            accepted = self._targets[message.projection]._commit(message)
+            if accepted and message.resume is not None:
                 self.last_commit = (message.projection, message.resume.cursor)
             return None
         if event != "error":
@@ -205,12 +227,12 @@ class ReplicaGroup:
         error = ProjectedError.model_validate_json(data)
         self._check(error.request_id, error.projection)
         self._offers.pop(error.projection, None)
-        if self._retry_channels and error.retryable and error.code == "unavailable":
-            self._targets[error.projection].discard_staging()
+        if self._retry_channels and error._retry_channel:
+            self._targets[error.projection]._discard_staging()
             return error
         self._active.remove(error.projection)
         if error.code in ("unauthorized", "access_changed", "invalid_cursor"):
-            self._targets[error.projection].clear()
+            self._targets[error.projection]._clear()
         return error
 
     def _rejected_projection(self, data: str | bytes) -> str:
@@ -242,7 +264,7 @@ class ReplicaGroup:
                 raise ReplayError("unexpected refinement")
         elif previous is not None:
             raise ReplayError("duplicate repair offer")
-        answer = self._targets[offer.projection].answer(offer)
+        answer = self._targets[offer.projection]._answer(offer)
         self._offers[offer.projection] = (
             offer if answer.kind == "refine-v1" else offer.model_copy(update={"detail": None})
         )
@@ -258,7 +280,7 @@ class ReplicaGroup:
             raise ReplayError("unsolicited repair patch")
         del self._offers[tag.projection]
         try:
-            cursor = self._targets[tag.projection].repair(offer, data)
+            cursor = self._targets[tag.projection]._repair(offer, data)
         except (ReplayError, ValidationError):
             return tag.projection
         self.last_commit = (tag.projection, cursor)

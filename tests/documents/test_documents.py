@@ -454,3 +454,27 @@ def test_alias_only_document_and_key_validation() -> None:
             await db.dispose()
 
     asyncio.run(check())
+
+
+def test_receipt_at_final_position() -> None:
+    from projection_kit.contracts.errors import StorageError
+    from projection_kit.ingestion.inventory import revision_counters
+
+    async def check() -> None:
+        db = create_async_engine("sqlite+aiosqlite://")
+        try:
+            repo = DocumentRepository(Build, db, partition="last", collection="builds")
+            await repo.install()
+            async with db.begin() as conn:
+                await conn.execute(revision_counters.update().values(position=2**63 - 2))
+            record = Build(status="done")
+            receipt = await repo.upsert("a", record, request_id="final")
+            assert receipt.last == 2**63 - 1
+            assert await repo.upsert("a", record, request_id="final") == receipt
+            with pytest.raises(StorageError, match="exhausted"):
+                await repo.delete("a", request_id="next")
+            assert await repo.get("a") == record
+        finally:
+            await db.dispose()
+
+    asyncio.run(check())

@@ -15,7 +15,7 @@ from ..contracts.sources import RetryDelay
 from ..observability.logs import failure, record
 from ..observability.signals import telemetry
 
-__all__ = ["PollingJob", "run_polling"]
+__all__ = ["run_polling"]
 
 logger = logging.getLogger(__name__)
 
@@ -173,7 +173,7 @@ async def _running(
         raise host_error
 
 
-class PollingJob(_Paced[int]):
+class _PollingJob(_Paced[int]):
     """A generation-bound writer job. Each scan returns its committed change count.
 
     Args:
@@ -238,10 +238,13 @@ async def run_polling(
                 raise
             if not valid_duration(delay):
                 raise ValueError("invalid retry delay") from exc
-            telemetry().count("retries")
+            telemetry()._count("retries")
             failure(logger, "poll.retry", exc, will_retry=True, retry_seconds=ceil(delay))
             await asyncio.sleep(delay)
         else:
             if attempts:
                 record(logger, logging.INFO, "poll.recovered", "Polling recovered")
             attempts = 0
+            # A source can return immediately even on success. Yield so an idle
+            # callback cannot starve cancellation or another registered job.
+            await asyncio.sleep(0)

@@ -9,6 +9,8 @@ from typing import Self
 
 from ..contracts.errors import StorageError, WriterUnavailable
 
+__all__: tuple[str, ...] = ()
+
 
 @contextmanager
 def database_operation(operation: str) -> Iterator[None]:

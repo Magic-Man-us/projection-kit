@@ -12,7 +12,6 @@ from ..contracts.models import Change, Row, Scope
 from ..merkle.tree import (
     Edit,
     Node,
-    Work,
     key_path,
     key_prefix,
     prefix_for,
@@ -21,7 +20,9 @@ from ..merkle.tree import (
 )
 from ..synchronization.visibility import Visibility, coalesce, visibility_key
 from .limits import MAX_HISTORY, MAX_KEY_LENGTH, MAX_ROWS, MAX_SOURCE_ROWS, MAX_STORAGE
-from .protocol import Tree, branch_hashes, repair_digest
+from .protocol import Tree, branch_hashes, repair_entry
+
+__all__: tuple[str, ...] = ()
 
 type Bucket = dict[str, tuple[str, bytes]]
 
@@ -78,10 +79,7 @@ class Index:
             if row is not None:
                 if len(key) > MAX_KEY_LENGTH or not row.topics & self.scope.topics:
                     raise ValueError("unsupported row")
-                entry = (
-                    repair_digest(row, self.typed),
-                    row.model_dump_json(round_trip=True).encode(),
-                )
+                entry = repair_entry(row, self.typed)
             if old == entry:
                 continue
             # Copy each level only on its first actual change in this batch.
@@ -104,7 +102,7 @@ class Index:
         if not edits:
             return self
         edits.sort(key=itemgetter(0))
-        node = update_tree(self.node, edits, 0, len(edits), Work())
+        node = update_tree(self.node, edits, 0, len(edits))
         if node and node.size > MAX_ROWS:
             raise ValueError("repair row budget")
         return Index(self.scope, buckets, node, size, self.typed, sizes)

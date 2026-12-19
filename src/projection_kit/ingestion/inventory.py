@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from ..configuration.defaults import positive_int
 from ..contracts.errors import StorageError, optional_dependency
+from ..contracts.identity import MAX_POSITION
 from ..contracts.models import require_model
 from .feed import Revision
 
@@ -22,6 +23,7 @@ with optional_dependency("documents", "sqlalchemy"):
         String,
         Table,
         cast,
+        func,
         select,
         update,
     )
@@ -36,6 +38,10 @@ revision_counters = Table(
     Column("partition_key", String(191), primary_key=True),
     Column("position", BigInteger, nullable=False),
 )
+
+
+class RevisionExhausted(StorageError):
+    """The requested range cannot fit in the remaining signed 64-bit positions."""
 
 
 def reserve_revisions(db: Connection, partition: str, count: int = 1) -> range:
@@ -57,9 +63,11 @@ def reserve_revisions(db: Connection, partition: str, count: int = 1) -> range:
     Raises:
         ValueError: The count is invalid or the connection lacks a non-autocommit
             transaction.
-        StorageError: The partition counter has not been initialized.
+        StorageError: The counter is absent, invalid or has insufficient remaining positions.
     """
     positive_int("count", count)
+    if count > MAX_POSITION:
+        raise ValueError("count exceeds the revision range")
     end = advance_counter(db, partition, count)
     return range(end - count + 1, end + 1)
 
@@ -72,10 +80,22 @@ def advance_counter(db: Connection, partition: str, count: int) -> int:
         raise ValueError("revision reservation cannot use autocommit")
     c = revision_counters.c
     match = c.partition_key == partition
-    result = db.execute(update(revision_counters).where(match).values(position=c.position + count))
-    if result.rowcount != 1:
+    # Guard the increment itself. SQLite promotes an overflowing sum to REAL,
+    # which can make successive producers receive the same rounded position.
+    available: ColumnElement[bool] = c.position.between(0, MAX_POSITION - count)
+    if db.dialect.name == "sqlite":
+        available = available & (func.typeof(c.position) == "integer")
+    result = db.execute(
+        update(revision_counters).where(match, available).values(position=c.position + count)
+    )
+    row = db.execute(select(c.position).where(match)).first()
+    if row is None:
         raise StorageError("missing inventory revision counter")
-    end = int(db.execute(select(c.position).where(match)).scalar_one())
+    end = row.position
+    if type(end) is not int or not 0 <= end <= MAX_POSITION:
+        raise StorageError("invalid inventory revision counter")
+    if result.rowcount != 1:
+        raise RevisionExhausted("inventory revision range exhausted")
     return end
 
 

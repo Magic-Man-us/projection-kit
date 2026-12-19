@@ -15,7 +15,6 @@ from pydantic import (
 )
 from pydantic_core import core_schema
 
-from ..synchronization.history import decode_history
 from .identity import MAX_POSITION, same_value
 
 __all__ = ["Change", "Chunk", "Contract", "Contracts", "Cursor", "Frame", "Resume", "Snapshot"]
@@ -144,7 +143,7 @@ class Observation[T: BaseModel](Contract):
     row: Row[T] | None  # Explicit tombstone when absent.
 
     @model_validator(mode="after")
-    def check_key(self) -> Self:
+    def _check_key(self) -> Self:
         """Reject a replacement whose row key differs from the observation key.
 
         Returns:
@@ -186,7 +185,7 @@ class Snapshot[T: BaseModel](Contract):
     rows: tuple[Row[T], ...]
 
     @model_validator(mode="after")
-    def complete(self) -> Self:
+    def _complete(self) -> Self:
         """Verify the manifest count and reject duplicate keys before inferring deletions.
 
         Returns:
@@ -216,7 +215,7 @@ class Change[T: BaseModel](Contract):
     after: Row[T] | None
 
     @model_validator(mode="after")
-    def check_rows(self) -> Self:
+    def _check_rows(self) -> Self:
         """Require at least one version and verify both versions refer to this key.
 
         Returns:
@@ -312,7 +311,7 @@ class Frame[T: BaseModel](Contract):
     chunk: Chunk | None = None
 
     @model_validator(mode="after")
-    def check_frame(self) -> Self:
+    def _check_frame(self) -> Self:
         """Reject inconsistent intervals, snapshot removals and duplicate key operations.
 
         Returns:
@@ -388,26 +387,6 @@ class Contracts[T: BaseModel]:
         self.frame: type[Frame[T]] = specialize(Frame, model)
         self.snapshot: type[Snapshot[T]] = specialize(Snapshot, model)
         self.page: type[Page[T]] = specialize(Page, model)
-
-    def history(
-        self,
-        records: Iterable[tuple[str | bytes, bytes | None]],
-        start: int,
-        end: int,
-        generation: str,
-    ) -> list[Change[T]] | None:
-        """Decode a complete journal interval for replay.
-
-        Args:
-            records: Ordered payloads and checksums. Rows without a valid checksum require a fresh snapshot.
-            generation: Stable journal identity across writer restarts.
-            start: Last sequence already applied.
-            end: Last sequence required, inclusive.
-
-        Returns:
-            Validated changes or None for malformed, missing or out-of-order history.
-        """
-        return decode_history(self.change, records, start, end, generation)
 
     def encode(self, row: Row[T]) -> tuple[str, Row[T]]:
         """Check that a row survives storage without losing fields.

@@ -9,9 +9,11 @@ from pathlib import Path
 from threading import Condition
 
 from ..contracts.errors import WorkspaceUnavailable
-from ..replica.group import Destination
+from ..replica.group import BoundReplica
 from ..storage.sqlite import ownership
 from .subscriptions import Channel
+
+__all__: tuple[str, ...] = ()
 
 # Each client already serializes its own SQLite work. Also limit simultaneous
 # full snapshot verification and large reads across clients in this process.
@@ -60,7 +62,7 @@ class ReplicaWorker:
 
     async def open(
         self, stack: AsyncExitStack, directory: Path, channels: dict[str, Channel]
-    ) -> dict[str, Destination]:
+    ) -> dict[str, BoundReplica]:
         """Acquire every lock before opening any replica.
 
         The caller unwinds the stack after shutdown or failed startup. Queue
@@ -72,7 +74,7 @@ class ReplicaWorker:
         files = ExitStack()
         stack.push_async_callback(self.call, files.close)
 
-        def open_files() -> dict[str, Destination]:
+        def open_files() -> dict[str, BoundReplica]:
             for channel in channels.values():
                 files.enter_context(ownership(Path(channel.path).resolve()))
             return {name: channel.open(files) for name, channel in channels.items()}
@@ -80,8 +82,8 @@ class ReplicaWorker:
         return await self.call(open_files)
 
 
-def clear_all(targets: dict[str, Destination]) -> None:
+def clear_all(targets: dict[str, BoundReplica]) -> None:
     """Run every independent SQLite transaction even if one fails."""
     with ExitStack() as files:
         for target in reversed(targets.values()):
-            files.callback(target.clear)
+            files.callback(target._clear)

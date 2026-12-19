@@ -186,7 +186,7 @@ class FilterField(Contract):
     operators: tuple[Operator, ...]
 
     @model_validator(mode="after")
-    def check_operators(self) -> Self:
+    def _check_operators(self) -> Self:
         """Reject duplicate or incompatible operators for this scalar type.
 
         Returns:
@@ -215,7 +215,7 @@ class Catalog(Contract):
     fields: tuple[FilterField, ...]
 
     @model_validator(mode="after")
-    def unique_keys(self) -> Self:
+    def _unique_keys(self) -> Self:
         """Reject ambiguous catalog entries that share a field path.
 
         Returns:

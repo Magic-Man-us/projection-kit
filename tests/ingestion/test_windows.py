@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from projection_kit.configuration.writer import PollSettings
 from projection_kit.contracts.errors import PaginationError
 from projection_kit.ingestion import scheduling, windows
-from projection_kit.ingestion.scheduling import PollingJob
+from projection_kit.ingestion.scheduling import _PollingJob
 from projection_kit.ingestion.windows import Phase, Progress, WindowPage, WindowPoller
 from tests.support.windows import NOW, Source
 
@@ -290,7 +290,7 @@ def test_live_schedule_does_not_delay_backfill_or_pages(clock: list[float]) -> N
 
 @pytest.mark.parametrize("invalid", [True, 0, -1, float("inf"), float("nan")])
 def test_direct_job_validates_scan_interval(invalid: float) -> None:
-    class Job(PollingJob):
+    class Job(_PollingJob):
         async def scan(self) -> int:
             return 0
 

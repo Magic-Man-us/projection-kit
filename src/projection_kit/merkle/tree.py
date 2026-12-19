@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from hashlib import sha256
 from operator import itemgetter
 
+__all__: tuple[str, ...] = ()
+
 _EMPTY = sha256(b"projection-kit/empty/v1").digest()
 _BRANCH = b"projection-kit/branch/v1\0"
 
@@ -68,7 +70,9 @@ def _split(node: Node | None, bit: int) -> tuple[Node | None, Node | None]:
     return node, None
 
 
-def update_tree(node: Node | None, edits: list[Edit], lo: int, hi: int, work: Work) -> Node | None:
+def update_tree(
+    node: Node | None, edits: list[Edit], lo: int, hi: int, work: Work | None = None
+) -> Node | None:
     """Apply a sorted batch without mutating the previously published root.
 
     Args:
@@ -76,7 +80,7 @@ def update_tree(node: Node | None, edits: list[Edit], lo: int, hi: int, work: Wo
         edits: One edit per key in ascending path order. None deletes a leaf.
         lo: First included edit.
         hi: First excluded edit.
-        work: Accumulated node visits and allocations across recursive calls.
+        work: Optional counter for node visits and allocations across recursive calls.
 
     Returns:
         The original node for an unchanged subtree, the surviving child for
@@ -85,7 +89,7 @@ def update_tree(node: Node | None, edits: list[Edit], lo: int, hi: int, work: Wo
     Raises:
         ValueError: Several keys or edits resolve to the same leaf path.
     """
-    if node is not None:
+    if node is not None and work is not None:
         work.reads += 1
     if lo == hi:
         return node
@@ -104,7 +108,8 @@ def update_tree(node: Node | None, edits: list[Edit], lo: int, hi: int, work: Wo
             return None
         if node is not None and node.digest == digest:
             return node
-        work.writes += 1
+        if work is not None:
+            work.writes += 1
         return _Leaf(path, key, digest)
 
     mask = 1 << (bit - 1)
@@ -119,7 +124,8 @@ def update_tree(node: Node | None, edits: list[Edit], lo: int, hi: int, work: Wo
         return new_left
     if new_left is left and new_right is right:
         return node
-    work.writes += 1
+    if work is not None:
+        work.writes += 1
     parent = sha256(_BRANCH + bytes([bit - 1]) + new_left.digest + new_right.digest).digest()
     return Branch(new_left.path, bit, new_left, new_right, parent, new_left.size + new_right.size)
 
@@ -137,4 +143,4 @@ def tree(leaves: Iterable[tuple[str, bytes | None]]) -> Node | None:
             raise ValueError("missing fingerprint")
         edits.append((key_path(key), key, digest))
     edits.sort(key=itemgetter(0))
-    return update_tree(None, edits, 0, len(edits), Work())
+    return update_tree(None, edits, 0, len(edits))

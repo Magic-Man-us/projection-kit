@@ -21,6 +21,14 @@ A projection is a collection of typed records with stable keys. A snapshot descr
 - Define shared tests for durable installation, live subscriptions, multiplexing and repair before adding another client. See the [current client capabilities](clients.md#choose-an-integration).
 - Have a new contributor follow the [ticket demo](getting-started.md#run-the-whole-path) and adapt it to a second model.
 
+## Review after 0.6.0
+
+See [breaking API changes](reference.md#changes-since-060) before upgrading. The installed Python 3.12 wheel retained ten root imports. Across all documented classes the number of distinct public package methods fell from 117 to 95, excluding properties, special methods and third-party code. All 25 internal implementation modules now declare empty exports. The [API checks](../tests/contracts/test_public_api.py) inspect every module.
+
+- The [revision tests](../tests/ingestion/test_inventory.py) cover the final signed 64-bit position on SQLite, PostgreSQL and MySQL. The [delivery tests](../tests/emissions/test_emissions.py) reject swapped mappings and check snapshot and delta fields on PostgreSQL.
+- The wheel and source distribution passed strict Twine checks with identical LICENSE and NOTICE files. All 17 TypeScript tests passed, including comparison with the Python schema export.
+- In one [local startup run](../tests/benchmarks/test_workspace_startup.py), 100 readers each verified 2,000 authorized rows from 100,000 records. Cold and resumed readiness p95 were 22.76 and 1.85 seconds. Neither cohort missed the default deadline. Earlier misses remain under investigation.
+
 ## Package organization
 
 Version 0.6.0 removes the 21 flat forwarding modules. The installed wheel and source archive contain the same 87 package files. All 21 retired paths failed to import in a clean installation. See the [upgrade guide](reference.md#migrating-existing-imports) for changes to imports, polling, stream settings and persisted state.

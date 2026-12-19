@@ -110,4 +110,4 @@ See [how to test and submit a change](https://github.com/Magic-Man-us/projection
 
 ## License
 
-Projection Kit is licensed under the [Apache License, Version 2.0](https://github.com/Magic-Man-us/projection-kit/blob/main/LICENSE).
+[Copyright 2026 Magic-Man-us](https://github.com/Magic-Man-us/projection-kit/blob/main/NOTICE). The Python package and TypeScript client are licensed under the [Apache License, Version 2.0](https://github.com/Magic-Man-us/projection-kit/blob/main/LICENSE).

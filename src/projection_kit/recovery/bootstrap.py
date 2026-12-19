@@ -13,6 +13,8 @@ from .checkpoint import checkpoint
 from .index import Index
 from .limits import MAX_HISTORY, MAX_ROWS, MAX_STORAGE
 
+__all__: tuple[str, ...] = ()
+
 
 def seed_size[T: BaseModel](frame: Frame[T], count: int, size: int) -> int | None:
     """Charge one snapshot page to the repair seed, stopping before excess encoding."""
@@ -72,11 +74,11 @@ async def prime[T: BaseModel](
 ) -> AsyncGenerator[Frame[T] | SnapshotPage[T]]:
     """Collect at most one bootstrap per owner, releasing the seed before live delivery."""
     async with aclosing(stream):
-        if not owner._building_index and owner._repairs.get(scope, typed) is None:
-            owner._building_index = True
-            rows: list[Row[T]] = []
-            size = 0
-            try:
+        with owner._index_build() as admitted:
+            building = admitted and owner._repairs.get(scope, typed) is None
+            if building:
+                rows: list[Row[T]] = []
+                size = 0
                 async for item in stream:
                     frame = item.frame if isinstance(item, SnapshotPage) else item
                     total = seed_size(frame, len(rows), size)
@@ -92,10 +94,8 @@ async def prime[T: BaseModel](
                     del item, frame
                 else:
                     return
-            finally:
-                owner._building_index = False
-                del rows
-            del frame
+        if building:
+            del rows, frame
             yield item
             del item
         async for item in stream:

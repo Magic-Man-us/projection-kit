@@ -23,7 +23,7 @@ Keep the [consumer baseline](docs/roadmap.md#stabilization-baseline) stable thro
 
 ## Public API design
 
-Declare the supported names of each consumer module in `__all__`. Test them on the installed wheel. Keep host-only fixtures in `tests/support` and place regression tests with the behavior they protect. Run the benchmark marker across the entire suite so timed recovery cases stay included.
+Declare `__all__` in every Python implementation module. Use an empty tuple for internal modules. Match consumer exports to the reference and verify wildcard imports on the installed wheel. Keep framework validators and transport callbacks private. Give factory handles a narrow type and document intentional removals without forwarding aliases. Verify LICENSE and NOTICE against both build artifacts. Preserve integer constants when exporting schemas across runtimes. Keep host-only fixtures in `tests/support` and place regression tests with the behavior they protect. Run the benchmark marker across the entire suite so timed recovery cases stay included.
 
 - Give each workflow one obvious starting point. Publish through `open_projection`, subscribe through `ProjectionClient.subscribe`, and query the returned repository with `get`, `read` or `watch`.
 - Define data contracts with Pydantic. Applications supply integrations, identity, authorization, business rules and presentation. Projection Kit owns synchronization and recovery.

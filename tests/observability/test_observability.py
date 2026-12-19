@@ -13,7 +13,7 @@ from functools import partial
 from io import StringIO
 from tempfile import TemporaryDirectory
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import httpx
@@ -35,7 +35,6 @@ from projection_kit.contracts.models import Resume
 from projection_kit.contracts.wire import ErrorEnvelope, ResponseEnvelope
 from projection_kit.ingestion.polling import Poller
 from projection_kit.ingestion.registry import ProjectionRegistry
-from projection_kit.ingestion.scheduling import PollingJob
 from projection_kit.observability.context import AuditEvent, current_request, log_audit
 from projection_kit.observability.logs import (
     ContextFilter,
@@ -254,24 +253,25 @@ class Monitoring(unittest.IsolatedAsyncioTestCase):
         previous = telemetry()
         seen: asyncio.Queue[Telemetry] = asyncio.Queue()
 
-        class Probe(PollingJob):
-            async def scan(self) -> int:
-                seen.put_nowait(telemetry())
-                if asyncio.current_task() is not parent:
-                    await asyncio.Event().wait()
-                return 0
+        async def scan() -> int:
+            seen.put_nowait(telemetry())
+            if asyncio.current_task() is not parent:
+                await asyncio.Event().wait()
+            return 0
 
         async def source() -> AsyncGenerator[Telemetry]:
             yield telemetry()
 
         parent = asyncio.current_task()
         registry = ProjectionRegistry()
-        registry.register("tickets", Probe("one", 1))
-        with self.signals.activate():
+        first = Poller[Ticket](Mock(generation="one"), Mock())
+        second = Poller[Ticket](Mock(generation="two"), Mock())
+        registry.register("tickets", first)
+        with self.signals.activate(), patch.object(Poller, "scan", side_effect=scan):
             async with (
                 asyncio.timeout(3),
                 registry.running(),
-                Probe("two", 1).running(),
+                second.running(),
                 aclosing(merge({"tickets": source()})) as messages,
             ):
                 self.assertIs((await anext(messages)).item, self.signals)
@@ -613,6 +613,7 @@ class Monitoring(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(event["cause_type"], "RuntimeError")
                 self.assertIn("fail:", event["error_origin"])
                 self.assertEqual(event["trace_id"], "a" * 32)
+                self.assertNotIn("projection_trace", event)
                 self.assertEqual(len(event["span_id"]), 16)
                 self.assertEqual(
                     event["projection_context"]["request_id"], response.headers["X-Request-ID"]

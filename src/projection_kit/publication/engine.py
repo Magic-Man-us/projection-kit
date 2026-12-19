@@ -87,7 +87,7 @@ class Engine[T: BaseModel](SnapshotProjection[T]):
             WriterUnavailable: The writer has been retired. Reopen before retrying.
         """
         started_ns = time_ns()
-        with telemetry().operation(Operation.COMMIT):
+        with telemetry()._operation(Operation.COMMIT):
             self.ensure_active()
             return self._publish_committed(self.journal.apply(batch, mark), started_ns)
 
@@ -201,7 +201,7 @@ class Engine[T: BaseModel](SnapshotProjection[T]):
         return self._resume(scope, cursor, end) or self._snapshot_frame(end, self._visible(scope))
 
     def _resume(self, scope: Scope, cursor: Cursor | None, end: Cursor) -> Frame[T] | None:
-        with telemetry().operation(Operation.REPLAY):
+        with telemetry()._operation(Operation.REPLAY):
             if cursor and cursor.binding == end.binding and cursor.seq <= end.seq:
                 source = "ring"
                 changes = self._ring.read(cursor.seq, end.seq)
@@ -217,9 +217,9 @@ class Engine[T: BaseModel](SnapshotProjection[T]):
                     source = "journal"
                     changes = self.journal.read(cursor.seq, end.seq)
                 if changes is not None:
-                    telemetry().count("replay", source=source)
+                    telemetry()._count("replay", source=source)
                     return self._delta(scope, cursor.seq, end, changes)
-            telemetry().count("replay", source="snapshot" if cursor else "initial")
+            telemetry()._count("replay", source="snapshot" if cursor else "initial")
             if cursor is not None:
                 record(
                     logger,

@@ -38,7 +38,7 @@ class Operation(StrEnum):
     REPLICA = "replica"
 
 
-Count = Literal[
+_Count = Literal[
     "observations",
     "changes",
     "duplicates",
@@ -106,7 +106,7 @@ class Telemetry:
         self.tracer = trace.get_tracer("projection_kit", tracer_provider=tracer_provider)
         self._counts = {
             name: meter.create_counter("projection." + name, unit="By" if name == "bytes" else "1")
-            for name in get_args(Count)
+            for name in get_args(_Count)
         }
         self._timings = {
             name: meter.create_histogram(
@@ -131,7 +131,7 @@ class Telemetry:
             explicit_bucket_boundaries_advisory=_DEPTH,
         )
 
-    def queued(self, depth: int, lag: int) -> None:
+    def _queued(self, depth: int, lag: int) -> None:
         """Sample a subscriber queue.
 
         Args:
@@ -158,7 +158,7 @@ class Telemetry:
         finally:
             _current.reset(token)
 
-    def count(self, name: Count, value: int = 1, **labels: str) -> None:
+    def _count(self, name: _Count, value: int = 1, **labels: str) -> None:
         """Record a counter increment with bounded labels.
 
         Args:
@@ -173,7 +173,7 @@ class Telemetry:
             except Exception:
                 record(_logger, logging.WARNING, "telemetry.failed", "Metric recording failed")
 
-    def seconds(self, name: Timing | Operation, value: float, **labels: str) -> None:
+    def _seconds(self, name: Timing | Operation, value: float, **labels: str) -> None:
         """Record elapsed time with bounded labels.
 
         Args:
@@ -187,7 +187,7 @@ class Telemetry:
         except Exception:
             record(_logger, logging.WARNING, "telemetry.failed", "Duration recording failed")
 
-    def subscribers(self, delta: int) -> None:
+    def _subscribers(self, delta: int) -> None:
         """Update the active subscription count.
 
         Args:
@@ -198,7 +198,7 @@ class Telemetry:
         except Exception:
             record(_logger, logging.WARNING, "telemetry.failed", "Subscription metric failed")
 
-    def utilization(self, ratio: float) -> None:
+    def _utilization(self, ratio: float) -> None:
         """Sample replay capacity use.
 
         Args:
@@ -210,7 +210,7 @@ class Telemetry:
             record(_logger, logging.WARNING, "telemetry.failed", "Ring metric failed")
 
     @contextmanager
-    def operation(self, name: Operation, *, parent: Context | None = None) -> Iterator[trace.Span]:
+    def _operation(self, name: Operation, *, parent: Context | None = None) -> Iterator[trace.Span]:
         """Time an operation and close its span even on cancellation.
 
         Args:
@@ -237,13 +237,13 @@ class Telemetry:
         except BaseException as exc:
             result = "error" if isinstance(exc, Exception) else "cancelled"
             if result == "error" and name != Operation.HTTP:
-                self.count("errors", operation=name)
+                self._count("errors", operation=name)
                 with _trace_guard():
                     span.set_status(trace.StatusCode.ERROR)
             raise
         finally:
             if name != Operation.HTTP:
-                self.seconds(name, perf_counter() - start, outcome=result)
+                self._seconds(name, perf_counter() - start, outcome=result)
             with _trace_guard():
                 span.end()
 
@@ -262,7 +262,7 @@ def duration(name: Timing) -> Iterator[None]:
             outcome = "error" if isinstance(exc, Exception) else "cancelled"
         raise
     finally:
-        telemetry().seconds(name, perf_counter() - started, outcome=outcome)
+        telemetry()._seconds(name, perf_counter() - started, outcome=outcome)
 
 
 _default = Telemetry()

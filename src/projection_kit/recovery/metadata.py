@@ -9,6 +9,8 @@ from ..contracts.models import Change, Contract
 from ..merkle.tree import key_prefix
 from .limits import MAX_PREFIXES
 
+__all__: tuple[str, ...] = ()
+
 Prefix = Annotated[str, Field(pattern="^[0-9a-f]{2}$")]
 MAX_VIEWS = 128
 

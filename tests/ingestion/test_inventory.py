@@ -169,6 +169,18 @@ def test_sql_producers(variable: str) -> None:
                 page = await source.read_after(0, 2)
                 assert [(r.key, r.value) for r in page] == [("a", Record(status="ok")), ("b", None)]
                 assert (await source.read_after(2, 2))[0].key == "c"
+            async with db.begin() as conn:
+                limit = 2**63 - 1
+                await conn.execute(
+                    revision_counters.update()
+                    .where(revision_counters.c.partition_key == key)
+                    .values(position=limit - 1)
+                )
+                with pytest.raises(StorageError, match="exhausted"):
+                    await conn.run_sync(reserve_revisions, key, 2)
+                assert list(await conn.run_sync(reserve_revisions, key)) == [limit]
+                with pytest.raises(StorageError, match="exhausted"):
+                    await conn.run_sync(reserve_revisions, key)
         finally:
             await db.dispose()
 
@@ -251,5 +263,35 @@ def test_autocommit_cannot_reserve_positions() -> None:
                 )
                 == 0
             )
+    finally:
+        db.dispose()
+
+
+def test_revision_counter_limits_and_corruption() -> None:
+    from projection_kit.ingestion.inventory import advance_counter
+
+    limit = 2**63 - 1
+    db = create_engine("sqlite://")
+    try:
+        with db.begin() as conn:
+            install(conn, "near")
+            conn.execute(revision_counters.update().values(position=limit - 1))
+            with pytest.raises(StorageError, match="exhausted"):
+                reserve_revisions(conn, "near", 2)
+            assert list(reserve_revisions(conn, "near")) == [limit]
+            for _ in range(2):
+                with pytest.raises(StorageError, match="exhausted"):
+                    reserve_revisions(conn, "near")
+            assert advance_counter(conn, "near", 0) == limit
+            with pytest.raises(ValueError):
+                reserve_revisions(conn, "near", limit + 1)
+            for value in (-1, 1.5, "invalid"):
+                conn.execute(revision_counters.update().values(position=value))
+                with pytest.raises(StorageError, match="invalid"):
+                    reserve_revisions(conn, "near")
+                assert (
+                    conn.exec_driver_sql("SELECT position FROM pk_revision_counters").scalar_one()
+                    == value
+                )
     finally:
         db.dispose()

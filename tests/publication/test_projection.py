@@ -7,7 +7,7 @@ import unittest
 from contextlib import AsyncExitStack, aclosing
 from itertools import permutations
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 import pytest
 
@@ -474,7 +474,7 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
             self.assertRaises(asyncio.CancelledError),
         ):
             await poller.run()
-        sleep.assert_awaited_once_with(1)
+        self.assertEqual(sleep.await_args_list, [call(1), call(0)])
         self.assertEqual([r.levelname for r in captured.records], ["WARNING", "INFO"])
         self.assertNotIn("sensitive upstream body", str(vars(captured.records[0])))
 

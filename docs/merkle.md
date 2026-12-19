@@ -218,7 +218,7 @@ The [SQLite replica](../src/projection_kit/replica/sqlite.py) stores the first b
 
 On reconnect after replay expiry, a warm owner offers the authorized root and prefix hashes. The [local comparison](../src/projection_kit/replica/index.py) reads only dirty or differing prefixes. After [maintenance](#recovery-maintenance), above 4,096 remaining candidate rows it declines after one overflow probe. On patch delivery the replica starts a write transaction, checks the previous receipt, applies the changed keys and reads dirty prefixes again. A root mismatch rolls back all edits. Success commits changed summaries, cleared dirty markers and the new receipt together. A concurrent deletion after comparison is covered by a regression test.
 
-For B rows across P selected prefixes the indexed SQL reads cost O(P log N + B). Local rehashing also processes the selected payloads and sorts their paths. Uniform hashing places about N/256 rows in a prefix. Clean summaries assume intact SQLite pages and enabled triggers. If a row lacks a usable prefix, the replica can fall back to full comparison. After restart the server first attempts [durable repair](#durable-server-repair) with the Python digest format.
+For B rows across P selected prefixes the indexed SQL reads cost O(P log N + B). Local rehashing also processes the selected payloads and sorts their paths. Uniform hashing places about N/256 rows in a prefix. Clean summaries assume intact SQLite pages and enabled triggers. Missing summaries can require a full comparison. A row with a null prefix makes the replica decline repair and request a replacement snapshot. After restart the server first attempts [durable repair](#durable-server-repair) with the Python digest format.
 
 ### Durable server repair
 

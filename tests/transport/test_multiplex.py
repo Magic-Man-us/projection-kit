@@ -193,6 +193,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         bad = await self.post(self.a, {**self.b, "resume": tickets.resume.model_dump()})
         self.assertEqual(bad.status_code, 409)
         self.assertEqual(bad.json()["projection"], "products")
+        self.assertEqual(self.events[-1].outcome, "invalid_cursor")
         self.assertNotIn("resolved", bad.text)
 
     async def test_channel_validation_and_authorization_before_headers(self) -> None:
@@ -255,7 +256,39 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
                 response.text.split("event: error\ndata: ")[1].splitlines()[0]
             )
             self.assertEqual((failure.projection, failure.code), ("products", code))
+            self.assertEqual(self.events[-1].outcome, code)
             self.assertEqual(self.events[-1].frames, 4)
+
+    async def test_registrations_hide_transport_and_storage_callbacks(self) -> None:
+        source = channel("tickets", self.tickets, Team, self.team)
+        with Replica(Ticket) as replica:
+            binding = destination("tickets", Team(team="payments"), replica)
+            for registration in (source, binding):
+                assert registration.name == "tickets"
+                assert {key for key in dir(registration) if not key.startswith("_")} == {"name"}
+
+    async def test_terminal_error_after_retry_owns_audit_outcome(self) -> None:
+        attempts = 0
+
+        async def watch(
+            scope: Scope, position: Cursor | None, heartbeat: float
+        ) -> AsyncGenerator[Frame[Ticket]]:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                yield self.tickets.sync(scope)
+                raise WriterUnavailable("retry")
+            raise RuntimeError("terminal")
+
+        with patch.object(self.tickets, "watch", watch):
+            async with asyncio.timeout(3):
+                response = await self.client.post(
+                    "/v1/sync",
+                    json=dict(request_id="r", subscriptions=[self.a], retry_channels=True),
+                )
+        assert attempts == 2
+        assert response.text.count("event: error") == 2
+        assert self.events[-1].outcome == "internal_error"
 
     async def test_interrupted_rebuild_retries_snapshot_until_final_chunk(self) -> None:
         initial = await self.client.post(
@@ -297,6 +330,22 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.text.count("event: projection"), 6)
         self.assertEqual(response.text.count("event: error"), 2)
 
+    async def test_unmatched_answer_audits_invalid_request(self) -> None:
+        response = await self.client.post(
+            "/v1/sync",
+            json=dict(
+                kind="repair-v1",
+                request_id="r",
+                projection="tickets",
+                nonce="0" * 32,
+                prefixes=[],
+                leaves={},
+                decline=True,
+            ),
+        )
+        assert response.status_code == 409 and response.json()["code"] == "invalid_request"
+        assert self.events[-1].outcome == "invalid"
+
     async def test_retry_resumes_after_delivery_and_keeps_backoff_local(self) -> None:
         starts: list[int | None] = []
 
@@ -332,6 +381,9 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         final = ProjectedResponse[Ticket].model_validate_json(response.text.splitlines()[-2][6:])
         self.assertEqual((final.data.start, final.data.through.seq), (4, 5))
         self.assertEqual(final.data.upserts[0].key, "1")
+
+        assert self.events[-1].event == "request.finished"
+        assert self.events[-1].outcome == "complete"
 
     async def test_failed_refresh_replays_the_unsent_delta(self) -> None:
         starts: list[int | None] = []

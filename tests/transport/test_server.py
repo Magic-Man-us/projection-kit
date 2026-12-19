@@ -39,7 +39,7 @@ from projection_kit.publication.engine import Engine
 from projection_kit.replica.sqlite import Replica
 from projection_kit.storage.journal import Journal
 from projection_kit.storage.server import database, history, install, rows
-from projection_kit.storage.sql import SqlProjection, writer
+from projection_kit.storage.sql import _SqlProjection, writer
 from projection_kit.synchronization.receipts import valid
 from projection_kit.transport.api import create_app, create_multiplex_app
 from projection_kit.transport.channels import channel
@@ -307,7 +307,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
 
 
 @asynccontextmanager
-async def full_snapshot_queue(owner: SqlProjection[Ticket]) -> AsyncIterator[asyncio.Event]:
+async def full_snapshot_queue(owner: _SqlProjection[Ticket]) -> AsyncIterator[asyncio.Event]:
     """Hold both spools with one build slot and signal when another reader waits."""
     other = grants().model_copy(update={"policy_version": "other"})
     async with (
@@ -348,6 +348,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
             writer(Ticket, self.db, self.name, snapshot_limit=1, chunk_size=1) as owner,
             asyncio.timeout(5),
         ):
+            assert isinstance(owner, _SqlProjection)
             await owner.commit([edit("a", 1, "open"), edit("b", 1, "open")])
             other = grants().model_copy(update={"topics": frozenset({"payments", "sales"})})
             async with full_snapshot_queue(owner) as queued:
@@ -384,6 +385,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_concurrent_checkpoint_reads_share_successful_save(self) -> None:
         async with writer(Ticket, self.db, self.name) as owner, asyncio.timeout(10):
+            assert isinstance(owner, _SqlProjection)
             await owner.commit([edit("a", 1, "open")])
             initial = await owner.checkpoint(grants())
             assert initial
@@ -445,6 +447,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
     async def test_pinned_reader_does_not_block_writes(self) -> None:
         db = self.db.execution_options(isolation_level="READ COMMITTED")
         async with writer(Ticket, db, self.name, retention=1, capacity=1) as owner:
+            assert isinstance(owner, _SqlProjection)
             await owner.commit([edit("a", 1, "open")])
             statement = select(history.c.seq).where(history.c.space == owner._space)
             async with owner._reader_transaction() as reader:
@@ -460,6 +463,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import Mock
 
         async with asyncio.timeout(15), writer(Ticket, self.db, self.name) as owner:
+            assert isinstance(owner, _SqlProjection)
             await owner.commit([edit("a", 1, "open")])
             loop = asyncio.get_running_loop()
 
@@ -532,6 +536,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cancelled_repair_preserves_writer(self) -> None:
         async with writer(Ticket, self.db, self.name) as owner:
+            assert isinstance(owner, _SqlProjection)
             with self.assertRaises(asyncio.CancelledError):
                 async with owner._reader_transaction() as reader:
                     await reader.execute(text("SELECT 1"))
@@ -556,6 +561,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(AsyncConnection, "close", check_release):
             async with writer(Ticket, self.db, self.name) as owner:
+                assert isinstance(owner, _SqlProjection)
                 await owner.commit([], 7)
                 retiring = owner._db
         assert marks == [7]
@@ -566,6 +572,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
 
         scope = grants()
         async with writer(Ticket, self.db, self.name) as owner:
+            assert isinstance(owner, _SqlProjection)
             await owner.commit([edit("1", 1, "open")])
             async for _ in prime(owner, scope, owner.catchup(scope)):
                 pass
@@ -670,6 +677,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
     async def test_snapshot_build_is_shared_without_serializing_readers(self) -> None:
         """A paused transfer must not hold the database slot or gate new publications."""
         async with writer(Ticket, self.db, self.name, snapshot_limit=1, chunk_size=1) as owner:
+            assert isinstance(owner, _SqlProjection)
             await owner.commit(
                 [edit("a", 1, "old"), edit("b", 1, "old"), edit("x", 1, "hidden", "other")]
             )
@@ -770,6 +778,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
         encoder = EventEncoder[Ticket](ResponseEnvelope[Ticket], "", True)
         other = grants().model_copy(update={"topics": frozenset({"other"})})
         async with writer(Ticket, self.db, self.name, chunk_size=1) as owner:
+            assert isinstance(owner, _SqlProjection)
             await owner.commit([edit("a", 1, "open"), edit("b", 1, "done")])
             async with aclosing(owner._snapshot_pages(grants())) as pages:
                 first = await anext(pages)
@@ -807,6 +816,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
 
         encoder = EventEncoder[Ticket](ResponseEnvelope[Ticket], "", True)
         async with writer(Ticket, self.db, self.name, chunk_size=1) as owner:
+            assert isinstance(owner, _SqlProjection)
             await owner.commit([edit("x", 1, "open"), edit("y", 1, "open")])
             async with aclosing(owner.catchup(grants())) as anchor:
                 await anext(anchor)
@@ -836,6 +846,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
 
         encoder = EventEncoder[Ticket](ResponseEnvelope[Ticket], "", True)
         async with asyncio.timeout(5), writer(Ticket, self.db, self.name) as owner:
+            assert isinstance(owner, _SqlProjection)
             await owner.commit([edit("x", 1, "open")])
             plan = DeliveryPlan(
                 owner, "", grants(), "request", b"key", True, StreamSettings(), None, None
@@ -856,6 +867,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_snapshot_limit_fails_before_delivery(self) -> None:
         async with writer(Ticket, self.db, self.name, snapshot_bytes=1) as owner:
+            assert isinstance(owner, _SqlProjection)
             await owner.commit([edit("a", 1, "open")])
             with self.assertRaisesRegex(StorageError, "snapshot_bytes"):
                 await anext(owner.catchup(grants()))
@@ -867,6 +879,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
             writer(Ticket, self.db, self.name, snapshot_limit=1) as owner,
             asyncio.timeout(5),
         ):
+            assert isinstance(owner, _SqlProjection)
             await owner.commit([edit("a", 1, "open")])
             build = owner._materialize
             entered, release = asyncio.Event(), asyncio.Event()
@@ -907,6 +920,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
             writer(Ticket, self.db, self.name, snapshot_limit=1, chunk_size=1) as owner,
             asyncio.timeout(5),
         ):
+            assert isinstance(owner, _SqlProjection)
             await owner.commit([edit("a", 1, "old")])
             async with owner._builds:
                 pending = asyncio.create_task(owner.collect(grants()))
@@ -922,6 +936,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
             writer(Ticket, self.db, self.name, snapshot_limit=1) as owner,
             asyncio.timeout(5),
         ):
+            assert isinstance(owner, _SqlProjection)
             await owner.commit([edit("x", 1, "open")])
             third = grants().model_copy(update={"policy_version": "third"})
             async with full_snapshot_queue(owner) as queued:
@@ -978,6 +993,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
                     aclosing(old.watch(grants(), heartbeat=0.01)) as live,
                     aclosing(old.watch(grants(), heartbeat=60)) as waiting,
                 ):
+                    assert isinstance(old, _SqlProjection)
                     await old.commit([edit("a", 1, "old")])
                     first = await old.checkpoint(grants())
                     assert first
@@ -986,7 +1002,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
                     blocked = asyncio.ensure_future(anext(waiting))
                     await asyncio.sleep(0)
                     assert not blocked.done()
-                    await self.terminate(old.session_id)
+                    await self.terminate(old._session_id)
                     async with writer(Ticket, self.db, name, wait=True) as current:
                         await current.commit([edit("a", 2, "new")])
                         with self.assertRaises(WriterUnavailable):
@@ -1013,10 +1029,11 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
             writer(Ticket, self.db, self.name) as old,
             aclosing(old.watch(grants(), heartbeat=0.02)) as live,
         ):
+            assert isinstance(old, _SqlProjection)
             await old.commit([edit("a", 1, "first")])
             self.replica.apply(await anext(live))
             await old.commit([edit("a", 2, "pending")])
-            await self.terminate(old.session_id)
+            await self.terminate(old._session_id)
             async with writer(Ticket, self.db, self.name, wait=True) as current:
                 latest = edit("a", 3, "replacement")
                 await current.commit([latest])
@@ -1039,6 +1056,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
     async def check_interruption(self, *, committed: bool) -> None:
         old, new = edit("a", 1, "old"), edit("a", 2, "new")
         async with asyncio.timeout(10), writer(Ticket, self.db, self.name) as owner:
+            assert isinstance(owner, _SqlProjection)
             await owner.commit([old], 10)
             initial = [f async for f in owner.catchup(grants())]
             self.replica.apply(initial[0])
@@ -1061,7 +1079,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
                     batch: Batch[Ticket], head: int, mark: int | None, clocks: str | None
                 ) -> int:
                     pruned = await persist(batch, head, mark, clocks)
-                    await self.terminate(owner.session_id)
+                    await self.terminate(owner._session_id)
                     return pruned
 
                 fault = patch.object(owner, "_persist", side_effect=interrupt)
@@ -1104,6 +1122,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failover_and_cold_log(self) -> None:
         async with writer(Ticket, self.db, self.name) as owner:
+            assert isinstance(owner, _SqlProjection)
             initial = [f async for f in owner.catchup(grants())]
             start = initial[0].through
             await owner.commit([edit("a", 1, "live")], 91)
@@ -1124,7 +1143,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
             waiting = asyncio.create_task(standby())
             await asyncio.sleep(0.05)
             self.assertFalse(waiting.done())
-            await self.terminate(owner.session_id)
+            await self.terminate(owner._session_id)
             with self.assertRaises(WriterUnavailable):
                 await owner.commit([edit("stale", 1, "no")])
             await asyncio.wait_for(waiting, 4)
@@ -1140,6 +1159,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_history_falls_back_to_scoped_snapshot(self) -> None:
         async with writer(Ticket, self.db, self.name, capacity=1) as owner:
+            assert isinstance(owner, _SqlProjection)
             async with aclosing(owner.catchup(grants())) as initial:
                 base = (await anext(initial)).through
             await owner.commit([edit("a", 1, "ok"), edit("x", 1, "hidden", "other")])

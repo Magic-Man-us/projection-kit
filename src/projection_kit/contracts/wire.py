@@ -84,6 +84,10 @@ class ErrorEnvelope(Contract):
     ]
     retryable: bool = False
 
+    @property
+    def _retry_channel(self) -> bool:
+        return self.retryable and self.code == "unavailable"
+
     def sse(self) -> str:
         """Encode the failure for an SSE stream.
 
@@ -129,7 +133,7 @@ class MultiRequest[S: Selection[BaseModel]](Contract):
     subscriptions: list[S] = Field(min_length=1, max_length=MAX_SUBSCRIPTIONS)
 
     @model_validator(mode="after")
-    def distinct(self) -> Self:
+    def _distinct(self) -> Self:
         """Reject duplicate channel names before opening a stream.
 
         Returns:

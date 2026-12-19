@@ -5,12 +5,13 @@ import hashlib
 import hmac
 import json
 import logging
+from abc import ABC, abstractmethod
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import dataclass
 from functools import partial
 from time import perf_counter
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import BaseModel
 
@@ -58,16 +59,18 @@ class Authorize[Q: BaseModel](Protocol):
         ...
 
 
-def handle_failure(exc: Exception, exchange: Exchange) -> ErrorEnvelope:
+def handle_failure(exc: Exception, exchange: Exchange, *, terminal: bool = True) -> ErrorEnvelope:
     """Classify and log once. The caller only encodes the result for its response phase."""
     started = exchange.status is not None
     retry = retryable(exc)
     exchange.pending = None
-    exchange.outcome = "unavailable" if retry else "internal_error"
+    code: Literal["unavailable", "internal_error"] = "unavailable" if retry else "internal_error"
+    if terminal:
+        exchange.outcome = code
     failure(logger, "stream.failed" if started else "request.failed", exc, will_retry=retry)
     return ErrorEnvelope(
         request_id=exchange.envelope_id if retry or started else None,
-        code=exchange.outcome,
+        code=code,
         retryable=retry,
     )
 
@@ -81,23 +84,25 @@ class _Stream:
     events: AsyncGenerator[Delivery]
 
 
+class Channel(ABC):
+    """An opaque dataset registration from channel() for create_multiplex_app()."""
+
+    __slots__ = ()
+
+    @property
+    @abstractmethod
+    def name(self) -> str:
+        """Dataset identifier that subscribers use to select the projection."""
+        ...
+
+
 @dataclass(frozen=True, slots=True)
-class Channel:
-    """Build a channel with channel() and pass it to create_multiplex_app().
-
-    Args:
-        name: Unique projection identifier.
-        catalog: Approved local filter fields.
-        request: Tagged selection model.
-        response: Tagged delivery model.
-        open: Internal factory for a grant-checked stream.
-    """
-
-    name: str
-    catalog: Catalog
-    request: type[BaseModel]
-    response: type[BaseModel]
-    open: Callable[
+class _Channel(Channel):
+    _name: str
+    _catalog: Catalog
+    _request: type[BaseModel]
+    _response: type[BaseModel]
+    _open: Callable[
         [
             BaseModel,
             Resume | None,
@@ -111,6 +116,10 @@ class Channel:
         ],
         Awaitable[_Stream | ErrorEnvelope],
     ]
+
+    @property
+    def name(self) -> str:
+        return self._name
 
 
 def channel[Q: BaseModel, T: BaseModel](
@@ -159,7 +168,7 @@ def bind_channel[Q: BaseModel, T: BaseModel](
     *,
     catalog: Catalog = EMPTY_CATALOG,
     share_payloads: bool = False,
-) -> Channel:
+) -> _Channel:
     """Build channel schemas once, then authorize every subscription independently.
 
     The prepared stream belongs to one principal and grant. Only deterministic
@@ -211,7 +220,7 @@ def bind_channel[Q: BaseModel, T: BaseModel](
 
         rid = exchange.envelope_id
         assert rid is not None
-        with telemetry().operation(Operation.AUTHORIZE):
+        with telemetry()._operation(Operation.AUTHORIZE):
             scope = await grant()
         if scope is None:
             return ErrorEnvelope(request_id=rid, code="unauthorized")
@@ -229,7 +238,7 @@ def bind_channel[Q: BaseModel, T: BaseModel](
         plan = DeliveryPlan(engine, name, scope, rid, key, live, timing, cursor, session)
         return _Stream(scope, _deliveries(plan, encoder, grant, retry_channels, exchange))
 
-    return Channel(name, catalog, request_type, response_type, prepare)
+    return _Channel(name, catalog, request_type, response_type, prepare)
 
 
 async def _deliveries[T: BaseModel](
@@ -249,13 +258,13 @@ async def _deliveries[T: BaseModel](
         if not retry_channels or not retryable(exc):
             raise exc
         interrupted = True
-        return channel_error(handle_failure(exc, exchange), plan.name).sse()
+        return channel_error(handle_failure(exc, exchange, terminal=False), plan.name).sse()
 
     async def deliver(message: Message[T]) -> str | ErrorEnvelope:
         try:
             started = perf_counter()
             refreshed = await grant()
-            telemetry().seconds(
+            telemetry()._seconds(
                 Operation.AUTHORIZE, perf_counter() - started, outcome="ok", phase="refresh"
             )
             if refreshed != plan.scope:

@@ -15,6 +15,8 @@ from ..recovery.delivery import DeliveryPlan, Message
 from ..recovery.protocol import Offer, Patch
 from ..synchronization.receipts import sign
 
+__all__: tuple[str, ...] = ()
+
 # Per channel. Never retain a whole large transfer just for a lagging client.
 _MAX_BODY_BYTES = 8 * 1024 * 1024
 _MAX_CHUNKS = 256

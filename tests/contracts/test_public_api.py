@@ -92,11 +92,18 @@ def test_help_covers_parameters() -> None:
     # Check installed declarations independently of the reference. Ignore
     # third-party objects pulled in by ordinary implementation imports.
     package = Path(kit.__file__).parent
-    declared = {
-        path.relative_to(package).with_suffix("").as_posix().replace("/", ".")
-        for path in package.glob("*/*.py")
-        if "__all__" in path.read_text()
-    }
+    declared = set()
+    for path in package.rglob("*.py"):
+        if path.name == "__init__.py":
+            continue
+        module = ".".join(path.relative_to(package).with_suffix("").parts)
+        implementation = import_module(f"projection_kit.{module}")
+        assert "__all__" in vars(implementation), module
+        namespace: dict[str, object] = {}
+        exec(f"from projection_kit.{module} import *", namespace)
+        assert namespace.keys() - {"__builtins__"} == exports.get(module, set()), module
+        if implementation.__all__:
+            declared.add(module)
     assert declared == exports.keys()
     exports[""] = PUBLIC
     seen: set[str] = set()
@@ -116,6 +123,11 @@ def test_help_covers_parameters() -> None:
             assert obj.__doc__, name
             if inspect.isclass(obj):
                 if issubclass(obj, BaseModel):
+                    hooks = obj.__pydantic_decorators__
+                    assert all(
+                        key.startswith("_")
+                        for key in (*hooks.model_validators, *hooks.field_validators)
+                    ), name
                     # A model can accept a field through **data or an alias. Check
                     # the declared field names independently of the constructor.
                     args = (inspect.getdoc(obj) or "").partition("Args:\n")[2].split("\n\n")[0]
@@ -208,3 +220,22 @@ def test_recovery_invariants_have_help() -> None:
         Replica._install_repair,
     ):
         assert operation.__doc__, operation.__qualname__
+
+
+def test_removed_entry_points_have_no_aliases() -> None:
+    from projection_kit.contracts.models import Contracts
+    from projection_kit.ingestion import scheduling
+    from projection_kit.observability.signals import Telemetry
+    from projection_kit.replica import group
+    from projection_kit.storage import sql
+    from projection_kit.transport.channels import Channel
+
+    assert inspect.isabstract(Channel) and inspect.isabstract(group.ReplicaBinding)
+    assert not hasattr(scheduling, "PollingJob")
+    assert not hasattr(sql, "SqlProjection")
+    assert not hasattr(group, "Destination")
+    assert not hasattr(Contracts, "history")
+    assert (
+        not {"operation", "count", "seconds", "queued", "subscribers", "utilization"}
+        & vars(Telemetry).keys()
+    )

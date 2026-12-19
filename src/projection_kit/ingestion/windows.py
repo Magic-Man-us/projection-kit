@@ -55,7 +55,7 @@ class Progress(BaseModel):
         return _utc(value) if value is not None else None
 
     @model_validator(mode="after")
-    def consistent(self) -> Self:
+    def _consistent(self) -> Self:
         """Reject changed backfill bounds or a non-advancing continuation.
 
         Returns:

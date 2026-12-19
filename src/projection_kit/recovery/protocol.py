@@ -8,6 +8,7 @@ from itertools import groupby, islice
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, Field, TypeAdapter, model_validator
+from pydantic_core import to_json
 
 from ..contracts.models import Contract, Cursor, Key, Resume, Row
 from ..merkle.fingerprint import fingerprint_value
@@ -15,7 +16,6 @@ from ..merkle.tree import (
     Branch,
     Edit,
     Node,
-    Work,
     key_prefix,
     prefix_for,
     root_digest,
@@ -34,6 +34,8 @@ from .limits import (
     Digest,
 )
 from .metadata import Prefix
+
+__all__: tuple[str, ...] = ()
 
 RecordKey = Annotated[str, Field(min_length=1, max_length=MAX_KEY_LENGTH)]
 
@@ -63,7 +65,7 @@ class Answer(ExchangeId):
     decline: bool
 
     @model_validator(mode="after")
-    def aligned(self) -> Self:
+    def _aligned(self) -> Self:
         width = 3 if self.kind == "detail-v1" else 2
         if any(len(p) != width for p in self.prefixes) or len(set(self.prefixes)) != len(
             self.prefixes
@@ -82,7 +84,7 @@ class Patch[T: BaseModel](ExchangeId):
     removes: tuple[Key, ...]
 
     @model_validator(mode="after")
-    def distinct(self) -> Self:
+    def _distinct(self) -> Self:
         keys = [*self.removes, *(row.key for row in self.upserts)]
         if len(keys) > MAX_PATCH_ROWS or len(keys) != len(set(keys)):
             raise ValueError("invalid repair operations")
@@ -96,12 +98,23 @@ def repair_digest[T: BaseModel](row: Row[T], typed: bool, digest: str | None = N
     encoding also preserves JSON numeric types. Never mix the two formats.
     """
     if digest is None:
-        leaf, projected = fingerprint_value(row)
+        leaf, payload = fingerprint_value(row)
+        projected = payload["value"]
     elif not typed:
         return digest
     else:
         leaf = digest
         projected = row.model_dump(mode="json", round_trip=True)["value"]
+    return _digest(leaf, projected, typed)
+
+
+def repair_entry[T: BaseModel](row: Row[T], typed: bool) -> tuple[str, bytes]:
+    """Encode the same validated JSON projection used to compute the leaf."""
+    leaf, payload = fingerprint_value(row)
+    return _digest(leaf, payload["value"], typed), to_json(payload)
+
+
+def _digest(leaf: str, projected: object, typed: bool) -> str:
     if not typed:
         return leaf
     # JavaScript has one number type. Python must also preserve 1 vs 1.0.
@@ -123,7 +136,7 @@ def branch_root(branches: dict[str, str]) -> str:
     edits: list[Edit] = [
         (int(p, 16) << 248, p, bytes.fromhex(d)) for p, d in sorted(checked.items())
     ]
-    return root_digest(update_tree(None, edits, 0, len(edits), Work())).hex()
+    return root_digest(update_tree(None, edits, 0, len(edits))).hex()
 
 
 def branch_hashes(root: Node | None, digits: int = 2) -> dict[str, str]:

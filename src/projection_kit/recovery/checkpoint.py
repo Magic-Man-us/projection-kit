@@ -29,6 +29,8 @@ from .limits import (
 from .metadata import CheckpointStore, Clocks, Prefix, pack, unpack
 from .protocol import branch_root
 
+__all__: tuple[str, ...] = ()
+
 if TYPE_CHECKING:
     from ..publication.live import Projection
 
@@ -88,7 +90,7 @@ def _optional_checkpoint[T: BaseModel](
         raise
     except StorageError:
         owner.ensure_active()
-        telemetry().count("errors", operation="repair_checkpoint", reason=phase)
+        telemetry()._count("errors", operation="repair_checkpoint", reason=phase)
         record(
             _logger,
             logging.WARNING,
@@ -206,7 +208,7 @@ class Restored[T: BaseModel]:
         expected = {p: b for p, b in self.manifest.branches.items() if p in wanted}
         # Hidden source rows may increase cost, never decrease the visible lower bound.
         if sum(b.count for b in expected.values()) > MAX_SOURCE_ROWS:
-            telemetry().count("repair_work", kind="skipped_source_read")
+            telemetry()._count("repair_work", kind="skipped_source_read")
             return None
         try:
             head = self.owner.head

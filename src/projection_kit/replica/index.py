@@ -13,6 +13,8 @@ from ..recovery.limits import (
 )
 from ..recovery.protocol import Tree, branch_root
 
+__all__: tuple[str, ...] = ()
+
 
 def install(db: sqlite3.Connection) -> None:
     """Install range tracking within the replica's schema transaction."""
@@ -79,7 +81,7 @@ def inventory(
     branches = _branches(db)
     root = branches.pop("", None)
     dirty = {p for (p,) in db.execute("SELECT prefix FROM repair_dirty")}
-    telemetry().count("repair_work", len(dirty), kind="dirty_buckets")
+    telemetry()._count("repair_work", len(dirty), kind="dirty_buckets")
     if db.execute("SELECT 1 FROM items WHERE prefix IS NULL LIMIT 1").fetchone():
         raise ValueError("missing repair prefix")
     if not root or "" in dirty or branch_root(branches) != root:
@@ -96,13 +98,13 @@ def inventory(
         for prefix in dirty:
             for key, digest in read(prefix, remaining + 1):
                 if not remaining:
-                    telemetry().count("repair_decisions", reason="local_budget")
+                    telemetry()._count("repair_decisions", reason="local_budget")
                     raise ValueError("repair comparison budget exceeded")
                 remaining -= 1
                 yield key, digest
 
     partial = Tree.build(records())
-    telemetry().count("repair_work", len(partial.leaves), kind="inspected_rows")
+    telemetry()._count("repair_work", len(partial.leaves), kind="inspected_rows")
     for p in dirty:
         branches.pop(p, None)
     branches.update(partial.branches)
@@ -144,7 +146,7 @@ def refresh(
             db.executemany("DELETE FROM repair_dirty WHERE prefix=?", refreshed)
             _store(db, Tree(branch_root(branches), branches, {}))
         del pending[: len(refreshed)]
-        telemetry().count("repair_work", len(refreshed), kind="refreshed_buckets")
+        telemetry()._count("repair_work", len(refreshed), kind="refreshed_buckets")
 
 
 def audit(
@@ -167,7 +169,7 @@ def audit(
         try:
             rows.extend(read(prefix, MAX_BATCH_ROWS + 1))
             if len(rows) > MAX_BATCH_ROWS:
-                telemetry().count("repair_work", kind="audit_overflow")
+                telemetry()._count("repair_work", kind="audit_overflow")
             else:
                 mismatch = Tree.build(rows).branches.get(prefix) != expected
         except ValueError:
@@ -176,6 +178,6 @@ def audit(
             mismatch = True
         if mismatch:
             db.execute("INSERT OR IGNORE INTO repair_dirty VALUES (?)", (prefix,))
-            telemetry().count("errors", operation="repair_integrity")
-        telemetry().count("repair_work", len(rows), kind="audited_rows")
+            telemetry()._count("errors", operation="repair_integrity")
+        telemetry()._count("repair_work", len(rows), kind="audited_rows")
         return str(prefix)

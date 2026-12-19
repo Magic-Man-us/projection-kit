@@ -28,7 +28,7 @@ class Predicate(Contract):
     value: Scalar | tuple[Scalar, ...] | None = None
 
     @model_validator(mode="after")
-    def operand(self) -> Self:
+    def _operand(self) -> Self:
         """Check the operand shape before validating the operation against a catalog.
 
         Returns:

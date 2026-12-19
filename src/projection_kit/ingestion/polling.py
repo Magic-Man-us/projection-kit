@@ -16,7 +16,7 @@ from ..observability.signals import Operation, telemetry
 from ..publication.batch import same_row
 from ..publication.live import Projection
 from ..publication.snapshots import SnapshotProjection
-from .scheduling import PollingJob
+from .scheduling import _PollingJob
 
 __all__ = ["Poller", "RequestSource", "SnapshotPoller", "SnapshotSource"]
 
@@ -101,7 +101,7 @@ def _check_cursor(cursor: str | None, seen: set[str]) -> None:
         raise PaginationError("invalid or repeated page token")
 
 
-class SnapshotPoller[T: BaseModel](PollingJob):
+class SnapshotPoller[T: BaseModel](_PollingJob):
     """Reconcile all live keys in one transaction, deleting keys absent upstream.
 
     Args:
@@ -131,10 +131,10 @@ class SnapshotPoller[T: BaseModel](PollingJob):
             RevisionConflict: The revision went backwards or its contents changed
                 without advancing the revision.
         """
-        with telemetry().operation(Operation.POLL):
+        with telemetry()._operation(Operation.POLL):
             async with self._lock:
                 await self._pace()
-                with telemetry().operation(Operation.FETCH):
+                with telemetry()._operation(Operation.FETCH):
                     snapshot = self.engine.contracts.snapshot.model_validate(
                         await self.source.fetch_snapshot()
                     )
@@ -154,7 +154,7 @@ class SnapshotPoller[T: BaseModel](PollingJob):
                 return await self.engine.commit(changes, revision)
 
 
-class Poller[T: BaseModel](PollingJob):
+class Poller[T: BaseModel](_PollingJob):
     """Poll a paginated source using fixed, overlapping time windows.
 
     Args:
@@ -194,7 +194,7 @@ class Poller[T: BaseModel](PollingJob):
             PaginationError: The adapter returned a blank or repeated continuation.
                 Earlier pages may already be committed and will be safe to replay.
         """
-        with telemetry().operation(Operation.POLL):
+        with telemetry()._operation(Operation.POLL):
             async with self._lock:
                 durable = self.engine.watermark
                 mark = max(self._completed, durable)
@@ -209,7 +209,7 @@ class Poller[T: BaseModel](PollingJob):
                         upper = time.time_ns() // 1_000_000
                         if upper <= mark:
                             return 0
-                    with telemetry().operation(Operation.FETCH):
+                    with telemetry()._operation(Operation.FETCH):
                         page = self.engine.contracts.page.model_validate(
                             await self.source.fetch(lower, upper, token)
                         )
@@ -222,7 +222,7 @@ class Poller[T: BaseModel](PollingJob):
                     if token is None:
                         self._completed = upper
                         self._completed_window()
-                        telemetry().seconds("poll_lag", max(0, time.time() - upper / 1000))
+                        telemetry()._seconds("poll_lag", max(0, time.time() - upper / 1000))
                         record(
                             logger,
                             logging.DEBUG,

@@ -465,3 +465,27 @@ def test_readiness_validates_deadline(tmp_path: Path, seconds: float) -> None:
     client = session("https://example.org", tmp_path)
     with pytest.raises(ValueError, match="seconds"):
         asyncio.run(client.wait_until_ready(seconds))
+
+
+def test_plan_cannot_change_after_validation() -> None:
+    from typing import cast
+
+    from projection_kit.configuration.plans import DatasetPlan, DatasetSettings
+    from projection_kit.contracts.wire import MAX_SUBSCRIPTIONS
+
+    source = {"valid": DatasetSettings()}
+    plan = DatasetPlan(projections=source)
+    source.update({f"more{i}": DatasetSettings() for i in range(MAX_SUBSCRIPTIONS)})
+    with pytest.raises(TypeError):
+        cast(dict[str, DatasetSettings], plan.projections)["???"] = DatasetSettings()
+    with pytest.raises(ValidationError):
+        DatasetPlan(projections=source)
+    assert DatasetPlan.model_validate_json(plan.model_dump_json()) == plan
+    assert DatasetPlan.model_validate(plan.model_dump()) == plan
+    assert list(plan.active) == ["valid"]
+
+
+@pytest.mark.parametrize("field", ["overlap_ms", "checkpoint_ms", "reconcile_seconds"])
+def test_poll_limits_at_configuration_boundary(field: str) -> None:
+    with pytest.raises(ValidationError):
+        PollSettings.model_validate({field: 10**25})

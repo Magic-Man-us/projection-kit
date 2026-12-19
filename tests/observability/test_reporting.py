@@ -57,10 +57,10 @@ class ReportingTests(unittest.TestCase):
         original = telemetry()
         with reporting() as signals:
             self.assertIs(telemetry(), signals)
-            signals.queued(2, 4)
-            signals.utilization(0.5)
+            signals._queued(2, 4)
+            signals._utilization(0.5)
             for elapsed in (0.000005, 0.001, 0.010):
-                signals.seconds("delivery", elapsed)
+                signals._seconds("delivery", elapsed)
             self.engine.apply([edit("sensitive-key", 1, "sensitive-value")])
         self.assertIs(telemetry(), original)
         self.assertEqual(host, (metrics.get_meter_provider(), trace.get_tracer_provider()))

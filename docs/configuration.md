@@ -40,7 +40,7 @@ Pass application code separately with `open_projection(Item, settings, source=so
 
 Direct constructors enforce the same units as the writer settings. Counts such as retention, snapshot limits and batch sizes require positive integers. Overlap and checkpoint windows accept zero and require whole units. Poll intervals and retry delays allow positive fractional seconds. Boolean flags are invalid for these arguments. For example, use `overlap_ms=0` to turn off overlap and return `None` from a custom retry callback to stop polling.
 
-When the body of `async with open_projection(...)` raises, a lone application exception reaches the caller unchanged with or without a source. The same applies to `PollingJob.running()` and `ProjectionRegistry.running()`. A worker failure during shutdown can produce an `ExceptionGroup` containing both errors. Registry jobs record their own terminal failures in `failures`.
+When the body of `async with open_projection(...)` raises, a lone application exception reaches the caller unchanged with or without a source. The same applies to `Poller.running()` and `ProjectionRegistry.running()`. A worker failure during shutdown can produce an `ExceptionGroup` containing both errors. Registry jobs record their own terminal failures in `failures`.
 
 ## Choose a source for a single writer
 
@@ -91,6 +91,10 @@ The example's `MountedSettings` uses [Pydantic's source ordering](https://docs.p
 Replace the example's `database_url()` with your application's synchronous secret client. For an async credential broker, await it before construction and supply a typed `Server` directly. Use a trusted endpoint and matching driver. Keep URLs in `SecretStr` and avoid logging source mappings, raw validation errors or connection exceptions. Resolve new settings and reopen the writer when credentials rotate. The kit never polls a secret store. Use HTTPX authentication or request hooks for workspace renewal and keep the workspace identity stable.
 
 ## Configure multiple datasets
+
+`DatasetPlan` copies and freezes the validated dataset mapping. To change it, edit a copy from `plan.model_dump()` and pass it to `DatasetPlan.model_validate` before startup. This checks names and the enabled channel limit again.
+
+Polling overlap, checkpoint and reconciliation durations must fit a Python `timedelta`. For HTTP and workspace timing, pass a `StreamSettings` instance or omit the argument. Convert external dictionaries with `StreamSettings.model_validate` first.
 
 For application-owned values, import `DatasetPlan` and `DatasetSettings` from `projection_kit.configuration.plans`. Pass `DatasetPlan(projections={"tickets": DatasetSettings()})` to `ProjectionClient(plan=...)` alongside the usual connection arguments. This reads no files or environment variables.
 

@@ -32,7 +32,7 @@ class StreamSettings(Contract):
     retry_max: float = Field(default=15, gt=0, allow_inf_nan=False)
 
     @model_validator(mode="after")
-    def check_intervals(self) -> Self:
+    def _check_intervals(self) -> Self:
         """Reject budgets that disconnect idle streams or shorten a retry.
 
         Returns:
@@ -58,6 +58,12 @@ class StreamSettings(Contract):
             Delay in seconds for the next retry, capped at retry_max.
         """
         return min(current * 2, self.retry_max)
+
+
+def require_timing(timing: StreamSettings) -> StreamSettings:
+    if not isinstance(timing, StreamSettings):
+        raise TypeError("timing must be a StreamSettings instance")
+    return timing
 
 
 DEFAULT_STREAM = StreamSettings()

@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from importlib.util import find_spec
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, create_model
@@ -16,15 +17,13 @@ from ..contracts.models import Cursor, Frame, require_model
 from ..destinations.delivery import ManagedDestination
 from .events import Publish, _event, _selection
 
-if TYPE_CHECKING:
+if TYPE_CHECKING or find_spec("sqlalchemy") is not None:
     from sqlalchemy import Table
     from sqlalchemy.ext.asyncio import AsyncEngine
 
+if TYPE_CHECKING:
     from ..destinations.postgresql import PostgreSQLDestination
     from .outbox import Outbox
-else:
-    # Keep the base installation independent of the optional SQL driver.
-    AsyncEngine = Table = object
 
 __all__ = ["EmissionDestination", "EmissionStatus", "PostgreSQLDelivery"]
 
@@ -39,8 +38,8 @@ class PostgreSQLDelivery:
         destination: Stable queue name unique in that schema. Use one owner per report.
     """
 
-    engine: AsyncEngine
-    table: Table
+    engine: "AsyncEngine"
+    table: "Table"
     destination: str
 
 
@@ -116,6 +115,15 @@ class EmissionDestination[T: BaseModel](ManagedDestination):
             from ..destinations.postgresql import PostgreSQLDestination as Mirror
             from .outbox import Outbox as Queue
 
+            # The mirror binds SQLAlchemy keys, the trigger binds physical names.
+            # Checking membership alone misses two valid but swapped keys.
+            if any(
+                name not in delivery.table.c or delivery.table.c[name].name != name
+                for name in model.model_fields
+            ):
+                raise ValueError(
+                    "managed delivery requires matching column keys and physical names"
+                )
             self._mirror = Mirror(delivery.engine, delivery.table, model, transform=self._select)
             self._queue = Queue(
                 delivery.engine,
@@ -125,9 +133,8 @@ class EmissionDestination[T: BaseModel](ManagedDestination):
                 projection=self._projection,
             )
 
-    @classmethod
+    @staticmethod
     def from_model[S: BaseModel](
-        cls,
         source: type[S],
         *,
         include: set[str],

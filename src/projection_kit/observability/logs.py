@@ -13,11 +13,25 @@ from opentelemetry import trace
 from ..contracts.errors import ProjectionError
 from .context import current_request
 
-__all__ = ["JsonFormatter", "configure_logging"]
+__all__ = ["ContextFilter", "JsonFormatter", "configure_logging"]
 
 
 class ContextFilter(logging.Filter):
+    """Enrich a host handler with request and trace context before queueing.
+
+    Args:
+        name: Optional logger name passed to the standard filter constructor.
+    """
+
     def filter(self, record: logging.LogRecord) -> bool:
+        """Attach the available context without exposing actor or tenant identifiers.
+
+        Args:
+            record: Record being prepared on the request thread.
+
+        Returns:
+            True, including when the tracing provider is unavailable.
+        """
         ctx = current_request()
         if ctx:
             record.projection_context = ctx.model_dump(
@@ -28,9 +42,7 @@ class ContextFilter(logging.Filter):
         except Exception:
             return True
         if span.is_valid:
-            trace_id = trace.format_trace_id(span.trace_id)
-            record.projection_trace = trace_id
-            record.trace_id = trace_id
+            record.trace_id = trace.format_trace_id(span.trace_id)
             record.span_id = trace.format_span_id(span.span_id)
         return True
 
@@ -73,7 +85,6 @@ class JsonFormatter(logging.Formatter):
             "cause_type",
             "error_origin",
             "projection_context",
-            "projection_trace",
             "audit",
             "error_type",
             "retry_seconds",

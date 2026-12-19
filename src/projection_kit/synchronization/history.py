@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ValidationError
 
+__all__: tuple[str, ...] = ()
+
 if TYPE_CHECKING:
     from ..contracts.models import Change
 
