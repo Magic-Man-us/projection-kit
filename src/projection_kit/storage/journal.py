@@ -13,7 +13,7 @@ from ..contracts.models import Change, Contracts, Observation, Row
 from ..merkle.tree import key_prefix
 from ..publication.batch import check_watermark, group_revisions, plan
 from ..recovery.metadata import MAX_VIEWS, tick
-from ..synchronization.history import history_record
+from ..synchronization.history import decode_history, history_record
 from .sqlite import SQLiteStore, database_operation
 
 __all__ = ["Journal"]
@@ -116,7 +116,7 @@ class Journal[T: BaseModel](SQLiteStore):
             ).fetchone()
             check_watermark(mark, watermark)
             stored = {}
-            for group in batched(observations, 500):
+            for group in batched(observations, defaults.LOOKUP_BATCH_SIZE):
                 placeholders = ",".join("?" for _ in group)
                 stored.update(
                     {
@@ -225,4 +225,4 @@ class Journal[T: BaseModel](SQLiteStore):
             "WHERE seq>? AND seq<=? ORDER BY seq",
             (start, end),
         )
-        return self._contracts.history(records, start, end, self.generation)
+        return decode_history(self._contracts.change, records, start, end, self.generation)

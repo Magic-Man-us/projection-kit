@@ -34,7 +34,7 @@ class WriteRequest[T: BaseModel](Contract):
     records: tuple[Mutation[T], ...] = Field(min_length=1, max_length=500, strict=False)
 
     @model_validator(mode="after")
-    def distinct(self) -> Self:
+    def _distinct(self) -> Self:
         """Reject duplicate keys before reserving revisions.
 
         Returns:

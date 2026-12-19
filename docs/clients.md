@@ -34,7 +34,7 @@ Send plain JSON with 1–500 distinct keys. Only an explicit null deletes a reco
 
 ## Reproduce the contracts
 
-The check below uses the documents extra for generation. It emits `clients/typescript/generated/contracts.v1.json` with separate JSON Schemas for sync request, response, error, write request, write receipt and optional emission. Resolve each schema's local references independently. Version 1 describes the bundle layout. Regenerate with the host's models whenever their shape changes.
+The [Python exporter](../clients/typescript/schemas.py) writes the schema bundle with exact signed 64-bit limits. Preserve those bytes when distributing it. The Node generator compiles the types separately and preserves the integer literals in the embedded schemas. The check below uses the documents extra for generation. It emits `clients/typescript/generated/contracts.v1.json` with separate JSON Schemas for sync request, response, error, write request, write receipt and optional emission. Resolve each schema's local references independently. Version 1 describes the bundle layout. Regenerate with the host's models whenever their shape changes.
 
 For [outbound events](models-and-adapters.md#optional-outbound-event-bridge), the exporter uses `Emission[Change]` from the [build example](../examples/emissions.py). Set `Change` to the actual receiver's selected patch model. Pass decoded JSON to `parseEmission(value)` before applying it. The function checks the envelope version, numeric bounds and agreement between event type and patch. The host checks the expected projection and current access, deduplicates within the sender lifetime and persists changes. Keep omitted fields, clear explicit nulls and remove the record on `record.removed`.
 

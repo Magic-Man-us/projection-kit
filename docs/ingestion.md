@@ -29,6 +29,8 @@ flowchart TD
 
 ## Resume a paged window
 
+`ProjectionRegistry` accepts built-in `Poller`, `SnapshotPoller` and `ChangeFeed` instances. Customize the source adapter, leaving request spacing and scan scheduling to the poller. For a separate task, `run_polling(scan)` yields between successful calls and handles transient failures. The callback must implement its own request spacing.
+
 For a timestamp source that saves page cursors, use `WindowPoller` and `Progress` from `projection_kit.ingestion.windows`. Save each supplied progress record in the same transaction as its rows. If `persist` receives `None` for progress, keep the previous checkpoint. Use [PollSettings](configuration.md#reuse-one-polling-policy) to set the overlap for new windows.
 
 | Saved state | Required bounds |
@@ -119,6 +121,8 @@ A sequence can allocate 41 and 42 and expose 42 first. Once the checkpoint reach
 1. In a migration, create `revision_counters` from `projection_kit.ingestion.inventory` using its metadata. Seed one row per partition with `partition_key` and `position` equal to the highest existing revision (zero for a new partition). Stop existing writers during adoption.
 2. Use SQLAlchemy 2.0.43 or later with driver autocommit disabled. Inside a real transaction call `positions = await conn.run_sync(reserve_revisions, partition, len(changes))` for a nonempty batch. Synchronous SQLAlchemy callers use `reserve_revisions(conn, partition, count)`. Assign each returned position exactly once, writing the corresponding records in that same transaction.
 3. Every producer must use the same counter before touching source rows. The update holds the row lock until commit. Use transactional tables, no autocommit, and retry the entire transaction on serialization failure. A rollback releases the reservation. SQLite serializes database writes.
+
+A reservation must fit entirely within revisions 1 through 9,223,372,036,854,775,807. A missing, corrupt or exhausted counter raises `StorageError` without advancing it. Roll back the producer transaction and inspect the partition. Never reset a live counter to reuse positions. At exhaustion a document retry with a matching retained receipt can still return its original result.
 
 ## Failure handling and cost
 

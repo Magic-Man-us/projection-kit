@@ -1331,3 +1331,17 @@ def test_ingestion_rejects_lossy_documents_before_writing() -> None:
             assert (await client.post(PATH, json=body)).status_code == 409
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize("bad", [None, {}])
+def test_workspace_requires_stream_settings(tmp_path: Path, bad: object) -> None:
+    from typing import cast
+
+    with pytest.raises(TypeError, match="StreamSettings"):
+        ProjectionClient(
+            "https://example.org",
+            directory=tmp_path,
+            identity="a",
+            http_factory=httpx.AsyncClient,
+            timing=cast(StreamSettings, bad),
+        )

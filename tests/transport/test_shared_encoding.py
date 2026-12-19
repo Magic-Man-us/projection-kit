@@ -19,7 +19,7 @@ from projection_kit.observability.middleware import Exchange
 from projection_kit.publication.engine import Engine
 from projection_kit.storage.journal import Journal
 from projection_kit.synchronization.receipts import sign
-from projection_kit.transport.channels import Delivery, channel
+from projection_kit.transport.channels import Delivery, _Channel, channel
 
 
 class Item(BaseModel):
@@ -73,6 +73,7 @@ class EncodingTests(unittest.IsolatedAsyncioTestCase):
             if share
             else channel("items", engine, Query, authorize)
         )
+        assert isinstance(source, _Channel)
         key = b"k" * 32
         async with AsyncExitStack() as stack, asyncio.timeout(5):
 
@@ -92,7 +93,7 @@ class EncodingTests(unittest.IsolatedAsyncioTestCase):
                     envelope_id=rid,
                     timing=rid in {"slow", "batched", 'reader-"0'},
                 )
-                opened = await source.open(
+                opened = await source._open(
                     Query(),
                     None,
                     rid,

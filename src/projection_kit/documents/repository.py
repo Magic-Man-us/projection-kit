@@ -19,6 +19,7 @@ from ..contracts.models import Key, Position, require_model, specialize
 from ..ingestion.inventory import (
     DatabaseSource,
     InventoryColumns,
+    RevisionExhausted,
     advance_counter,
     decode_document,
     reserve_revisions,
@@ -335,7 +336,12 @@ class DocumentRepository[T: BaseModel]:
         try:
             async with self._db.begin() as conn:
                 # Take the same counter lock for every producer before reading receipts.
-                positions = await conn.run_sync(reserve_revisions, self._space, count)
+                try:
+                    positions = await conn.run_sync(reserve_revisions, self._space, count)
+                except RevisionExhausted:
+                    # A retained receipt remains valid even after the last allocation.
+                    await conn.run_sync(advance_counter, self._space, 0)
+                    positions = None
                 prior = (
                     await conn.execute(
                         select(_receipts.c.digest, _receipts.c.first_revision).where(
@@ -353,6 +359,8 @@ class DocumentRepository[T: BaseModel]:
                         first=prior.first_revision,
                         last=prior.first_revision + count - 1,
                     )
+                if positions is None:
+                    raise RevisionExhausted("inventory revision range exhausted")
                 rows = [
                     dict(
                         namespace=self._space,

@@ -14,7 +14,7 @@ from ..contracts.catalog import Catalog, IndexPaths
 from ..contracts.identity import identity_hash
 from ..contracts.models import Contract, Key
 from ..query.compiler import index_plan
-from ..replica.group import Destination
+from ..replica.group import BoundReplica
 
 __all__ = ["WorkspaceIdentity"]
 
@@ -41,7 +41,7 @@ class WorkspaceIdentity(Contract):
 
     @field_validator("*")
     @classmethod
-    def nonblank(cls, value: str) -> str:
+    def _nonblank(cls, value: str) -> str:
         """Reject whitespace-only identity components.
 
         Args:
@@ -80,7 +80,7 @@ class Channel:
 
     path: str
     model: type[BaseModel]
-    open: Callable[[ExitStack], Destination]
+    open: Callable[[ExitStack], BoundReplica]
     indexes: IndexPaths
     configure: Callable[[dict[str, str]], None]
     status: Status = "connecting"

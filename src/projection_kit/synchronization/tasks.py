@@ -4,6 +4,8 @@ import asyncio
 from collections.abc import Callable
 from contextvars import copy_context
 
+__all__: tuple[str, ...] = ()
+
 
 async def finish[R](work: asyncio.Future[R], *, on_cancel: Callable[[], None] | None = None) -> R:
     """Join owned work before propagating cancellation, even after repeated requests.

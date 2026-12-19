@@ -134,7 +134,7 @@ class Replica[T: BaseModel](SQLiteStore):
         self, frame: Frame[T], resume: Resume | None, commit_started_ns: int | None = None
     ) -> bool:
         """An equal cursor confirms readiness. An older delta cannot report progress."""
-        with telemetry().operation(Operation.REPLICA):
+        with telemetry()._operation(Operation.REPLICA):
             with duration("snapshot_install") if frame.start is None else nullcontext():
                 result = self._apply(frame, resume)
             heartbeat = (
@@ -153,10 +153,10 @@ class Replica[T: BaseModel](SQLiteStore):
                 ):
                     elapsed = time_ns() - commit_started_ns
                     if elapsed < 0:
-                        telemetry().count("clock_skew")
+                        telemetry()._count("clock_skew")
                     else:
-                        telemetry().seconds("commit_to_replica", elapsed / 1e9)
-                telemetry().count("replica_commits")
+                        telemetry()._seconds("commit_to_replica", elapsed / 1e9)
+                telemetry()._count("replica_commits")
             return result != "stale"
 
     def _apply(
@@ -310,7 +310,7 @@ class Replica[T: BaseModel](SQLiteStore):
             self._checked = replica_index.audit(self.db, self._checked, self._leaves)
         except Exception:
             # The frame already committed. A failed optional audit must not report a failed write.
-            telemetry().count("errors", operation="repair_maintenance")
+            telemetry()._count("errors", operation="repair_maintenance")
 
     @database_operation("compare authorized replica")
     def _answer(self, offer: Offer) -> Answer:

@@ -539,3 +539,58 @@ def test_bridge_bootstraps_existing_report_once() -> None:
             assert seen[-1].model_dump()["changes"] == {"status": "done"}
 
     asyncio.run(run())
+
+
+@pytest.mark.database
+def test_managed_delivery_requires_unambiguous_columns() -> None:
+    from typing import get_type_hints
+
+    from sqlalchemy import Column, Table, Text
+    from sqlalchemy.ext.asyncio import AsyncEngine
+
+    from projection_kit.emissions.delivery import PostgreSQLDelivery
+    from tests.support.reporting import reporting
+
+    class Patch(BaseModel):
+        status: str | None = None
+        owner: str | None = None
+
+    async def send(event: Emission[Patch]) -> None:
+        pytest.fail("Invalid mappings must fail before delivery")
+
+    async def check() -> None:
+        async with reporting(
+            Column("owner", Text, key="status"), Column("status", Text, key="owner")
+        ) as (db, table):
+            config = PostgreSQLDelivery(engine=db, table=table, destination="changes")
+            with pytest.raises(ValueError, match="physical"):
+                EmissionDestination(model=Patch, delivery=config, publish=send)
+        from projection_kit.contracts.adapters import ModelAdapter
+
+        received: list[dict[str, object]] = []
+
+        async def capture(event: Emission[Patch]) -> None:
+            assert event.changes is not None
+            received.append(event.changes.model_dump(exclude_unset=True))
+
+        async with reporting(Column("owner", Text), Column("status", Text)) as (db, table):
+            dest = EmissionDestination(
+                model=Patch,
+                publish=capture,
+                delivery=PostgreSQLDelivery(engine=db, table=table, destination="changes"),
+            )
+            await dest.install()
+            adapter = ModelAdapter(
+                source=Patch, key=lambda row: "k", topics=lambda row: {"payments"}
+            )
+            with Journal(Patch) as journal:
+                writer = Engine(journal)
+                for revision, status in enumerate(("open", "closed"), 1):
+                    row = Patch(status=status, owner="Sarah")
+                    await writer.commit([adapter.adapt(row, revision=revision)])
+                    await deliver(writer, SCOPE, dest)
+        assert received == [{"status": "open", "owner": "Sarah"}, {"status": "closed"}]
+        hints = get_type_hints(PostgreSQLDelivery)
+        assert hints["engine"] is AsyncEngine and hints["table"] is Table
+
+    asyncio.run(check())

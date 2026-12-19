@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 from pydantic import BaseModel, PlainValidator, TypeAdapter
 
-from ..configuration.timing import DEFAULT_STREAM, StreamSettings
+from ..configuration.timing import DEFAULT_STREAM, StreamSettings, require_timing
 from ..contracts.catalog import Catalog
 from ..contracts.errors import optional_dependency
 from ..contracts.wire import (
@@ -36,6 +36,7 @@ from .channels import (
     Authorize,
     Channel,
     Delivery,
+    _Channel,
     bind_channel,
     channel_error,
     handle_failure,
@@ -182,12 +183,16 @@ def create_multiplex_app(
         streaming return JSON. Handle error events even after HTTP 200.
 
     Raises:
-        TypeError: The timing policy is not a StreamSettings instance.
+        TypeError: The timing policy is not a StreamSettings instance or a
+            registration did not come from channel().
         ValueError: Channels are empty, names repeat or the key has fewer than 32 bytes.
     """
-    if not channels or len({c.name for c in channels}) != len(channels):
+    bound = [c for c in channels if isinstance(c, _Channel)]
+    if len(bound) != len(channels):
+        raise TypeError("use channel() to register each dataset")
+    if not bound or len({c.name for c in bound}) != len(bound):
         raise ValueError("expected distinct channels")
-    return _app(channels, identify, signing_key, timing, audit_sink, signals)
+    return _app(bound, identify, signing_key, timing, audit_sink, signals)
 
 
 def json_body(contract: "TypeForm[object]") -> object:
@@ -207,7 +212,7 @@ def json_body(contract: "TypeForm[object]") -> object:
 
 
 def _app(
-    channels: Sequence[Channel],
+    channels: Sequence[_Channel],
     identify: Identify,
     signing_key: bytes,
     timing: StreamSettings,
@@ -220,8 +225,7 @@ def _app(
     authenticated principal before it can resume a waiting stream."""
     if len(signing_key) < 32:
         raise ValueError("supply at least 32 random signing bytes")
-    if not isinstance(timing, StreamSettings):
-        raise TypeError("timing must be a StreamSettings instance")
+    require_timing(timing)
     app = FastAPI(title="Projection Kit")
     app.add_middleware(
         ObservabilityMiddleware,
@@ -231,13 +235,13 @@ def _app(
     )
     pending: Pending = {}
     bindings = {c.name: c for c in channels}
-    request_type = channels[0].request
-    response_type: object = channels[0].response
+    request_type = channels[0]._request
+    response_type: object = channels[0]._response
     auth_error: object = ErrorEnvelope
     if channels[0].name:
         auth_error = ErrorEnvelope | ProjectedError
-        request_type = request_model([c.request for c in channels])
-        response_type = reduce(or_, (c.response for c in channels)) | ProjectedError
+        request_type = request_model([c._request for c in channels])
+        response_type = reduce(or_, (c._response for c in channels)) | ProjectedError
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
@@ -274,6 +278,7 @@ def _app(
         session = Session.negotiate(pending, principal, request.headers)
         if isinstance(body, Answer):
             if not session or not session.accept(body):
+                exchange.outcome = "invalid"
                 return error_response(409, ErrorEnvelope(request_id=rid, code="invalid_request"))
             return JSONResponse({"request_id": rid}, headers={"Cache-Control": "no-store"})
         if isinstance(body, RequestEnvelope):
@@ -284,7 +289,7 @@ def _app(
         identity: tuple[str, str | None] | None = None
         for name, data, resume in selections:
             key = channel_key(signing_key, name)
-            opened = await bindings[name].open(
+            opened = await bindings[name]._open(
                 data,
                 resume,
                 principal,
@@ -315,10 +320,10 @@ def _app(
         async def events() -> AsyncGenerator[str]:
             if body.include_catalog:
                 fields = (
-                    bindings[""].catalog.model_dump_json()
+                    bindings[""]._catalog.model_dump_json()
                     if isinstance(body, RequestEnvelope)
                     else json.dumps(
-                        {k: bindings[k].catalog.model_dump(mode="json") for k in sources}
+                        {k: bindings[k]._catalog.model_dump(mode="json") for k in sources}
                     )
                 )
                 yield f"event: catalog\ndata: {fields}\n\n"

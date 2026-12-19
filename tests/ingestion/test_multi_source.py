@@ -1,10 +1,11 @@
 import asyncio
 import tempfile
 import unittest
+from collections.abc import Awaitable, Callable
 from contextlib import aclosing, closing
 from pathlib import Path
 from typing import Self
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from pydantic import BaseModel, ValidationError, ValidationInfo, model_validator
@@ -17,7 +18,7 @@ from projection_kit.contracts.errors import RevisionConflict, TransientSourceErr
 from projection_kit.contracts.models import Snapshot
 from projection_kit.ingestion.polling import Poller, RequestSource, SnapshotPoller
 from projection_kit.ingestion.registry import ProjectionRegistry
-from projection_kit.ingestion.scheduling import PollingJob
+from projection_kit.ingestion.scheduling import run_polling
 from projection_kit.publication.engine import Engine
 from projection_kit.replica.sqlite import Replica
 from projection_kit.storage.journal import Journal
@@ -36,37 +37,69 @@ def snapshot(revision: int, *keys: str) -> Snapshot[Ticket]:
 
 @pytest.mark.integration
 class MultiSourceTests(unittest.IsolatedAsyncioTestCase):
+    def job(self, scan: Callable[[], Awaitable[int]]) -> Poller[Ticket]:
+        job = Poller[Ticket](Mock(generation="one"), AsyncMock())
+        self.enterContext(patch.object(job, "scan", side_effect=scan))
+        return job
+
+    async def test_reject_unpaced_polling_override(self) -> None:
+        class Unpaced(Poller[Ticket]):
+            async def scan(self) -> int:
+                return 0
+
+        with self.assertRaisesRegex(TypeError, "Poller"):
+            ProjectionRegistry().register("tickets", Unpaced(Mock(), AsyncMock()))
+
+        # A direct callback may complete without awaiting any I/O. Its caller
+        # must still get a chance to request cancellation after the first turn.
+        calls = 0
+
+        async def immediate() -> int:
+            nonlocal calls
+            calls += 1
+            if calls > 1:
+                raise AssertionError("callback starved its caller")
+            return 0
+
+        task = asyncio.create_task(run_polling(immediate))
+        await asyncio.sleep(0)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual(calls, 1)
+
     async def test_independent_poll_cancellation_is_terminal(self) -> None:
         from projection_kit import ProjectionError
 
-        class Job(PollingJob):
-            scans = 0
+        scans = 0
 
-            async def scan(self) -> int:
-                self.scans += 1
-                if self.scans == 1:
-                    return 0
-                # A provider may return a cancelled future without cancelling its caller.
-                future = asyncio.get_running_loop().create_future()
-                future.cancel()
-                await future
+        async def scan() -> int:
+            nonlocal scans
+            scans += 1
+            if scans == 1:
                 return 0
+            # A provider may return a cancelled future without cancelling its caller.
+            future = asyncio.get_running_loop().create_future()
+            future.cancel()
+            await future
+            return 0
 
         async with asyncio.timeout(2):
             with self.assertRaises(ExceptionGroup) as errors:
-                async with Job("one", 1).running():
+                async with self.job(scan).running():
                     await asyncio.Event().wait()
             self.assertIsInstance(errors.exception.exceptions[0], ProjectionError)
             for before_start in (True, False):
                 registry = ProjectionRegistry()
-                job = Job("two", 1)
+                scans = 0
+                job = self.job(scan)
                 registry.register("source", job)
                 async with registry.running():
                     worker = next(t for t in asyncio.all_tasks() if t.get_name() == "source")
                     if before_start:
                         worker.cancel()
                     await asyncio.wait({worker})
-                    self.assertEqual(job.scans, 0 if before_start else 2)
+                    self.assertEqual(scans, 0 if before_start else 2)
                     self.assertIsInstance(registry.failures["source"], ProjectionError)
 
     async def test_cancellation_at_context_exit_is_reported(self) -> None:
@@ -76,16 +109,15 @@ class MultiSourceTests(unittest.IsolatedAsyncioTestCase):
         owner = asyncio.current_task()
         assert owner is not None
 
-        class Job(PollingJob):
-            async def scan(self) -> int:
-                if asyncio.current_task() is owner:
-                    return 0
-                interrupted.set()
-                raise asyncio.CancelledError
+        async def scan() -> int:
+            if asyncio.current_task() is owner:
+                return 0
+            interrupted.set()
+            raise asyncio.CancelledError
 
         for before_start in (True, False):
             registry = ProjectionRegistry()
-            registry.register("source", Job("one", 1))
+            registry.register("source", self.job(scan))
             async with asyncio.timeout(2), registry.running():
                 if before_start:
                     next(t for t in asyncio.all_tasks() if t.get_name() == "source").cancel()
@@ -99,7 +131,7 @@ class MultiSourceTests(unittest.IsolatedAsyncioTestCase):
             interrupted.clear()
             async with asyncio.timeout(2):
                 with self.assertRaises(ExceptionGroup) as errors:
-                    async with Job("one", 1).running():
+                    async with self.job(scan).running():
                         await interrupted.wait()
                         for _ in range(turns):
                             await asyncio.sleep(0)
@@ -110,17 +142,16 @@ class MultiSourceTests(unittest.IsolatedAsyncioTestCase):
         started = asyncio.Event()
         registry = ProjectionRegistry()
 
-        class Job(PollingJob):
-            async def scan(self) -> int:
-                started.set()
-                await asyncio.Event().wait()
-                return 0
+        async def scan() -> int:
+            started.set()
+            await asyncio.Event().wait()
+            return 0
 
         async def serve() -> None:
             async with registry.running():
                 await asyncio.Event().wait()
 
-        registry.register("source", Job("one", 1))
+        registry.register("source", self.job(scan))
         async with asyncio.timeout(2):
             host = asyncio.create_task(serve())
             await started.wait()
@@ -136,20 +167,17 @@ class MultiSourceTests(unittest.IsolatedAsyncioTestCase):
         host_error = LookupError("host")
         worker_error = RuntimeError("worker")
 
-        class Job(PollingJob):
-            async def scan(self) -> int:
-                return 0
+        async def run(**kwargs: object) -> None:
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                raise worker_error
 
-            async def run(self, **kwargs: object) -> None:
-                started.set()
-                try:
-                    await asyncio.Event().wait()
-                finally:
-                    raise worker_error
-
+        job = self.job(AsyncMock(return_value=0))
         async with asyncio.timeout(2):
-            with self.assertRaises(ExceptionGroup) as errors:
-                async with Job("one", 1).running():
+            with self.assertRaises(ExceptionGroup) as errors, patch.object(job, "run", run):
+                async with job.running():
                     await started.wait()
                     raise host_error
             self.assertCountEqual(errors.exception.exceptions, [worker_error, host_error])

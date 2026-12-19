@@ -27,6 +27,8 @@ from .context import (
 from .logs import failure
 from .signals import Operation, Telemetry, _trace_guard, telemetry
 
+__all__: tuple[str, ...] = ()
+
 with optional_dependency("http", "starlette"):
     from starlette.datastructures import Headers, MutableHeaders
     from starlette.requests import ClientDisconnect
@@ -38,7 +40,7 @@ def emit(sink: AuditSink, event: AuditEvent) -> None:
     try:
         sink(event)
     except Exception as exc:
-        telemetry().count("audit_failures")
+        telemetry()._count("audit_failures")
         failure(logging.getLogger(__name__), "audit.failed", exc, will_retry=False)
 
 
@@ -90,12 +92,12 @@ class Exchange:
         result: Outcome = self.outcome or ("complete" if self.finished else "disconnected")
         labels = {"route": self.context.route, "status": str(status), "outcome": result}
         signals = telemetry()
-        signals.count("requests", 1, **labels)
-        signals.seconds(Operation.HTTP, elapsed, **labels)
+        signals._count("requests", 1, **labels)
+        signals._seconds(Operation.HTTP, elapsed, **labels)
         with _trace_guard():
             trace.get_current_span().set_attribute("projection.outcome", result)
         if result not in ("complete", "disconnected", "cancelled"):
-            signals.count("errors", operation="request", reason=result)
+            signals._count("errors", operation="request", reason=result)
             with _trace_guard():
                 trace.get_current_span().set_status(trace.StatusCode.ERROR)
         if self.sink is None:
@@ -146,7 +148,10 @@ class ObservabilityMiddleware:
         headers = Headers(scope=scope)
         carrier = {"traceparent": headers.get("traceparent", "")}
         parent = TraceContextTextMapPropagator().extract(carrier)
-        with self.signals.activate(), self.signals.operation(Operation.HTTP, parent=parent) as span:
+        with (
+            self.signals.activate(),
+            self.signals._operation(Operation.HTTP, parent=parent) as span,
+        ):
             trace_id = 0
             with _trace_guard():
                 trace_id = span.get_span_context().trace_id
@@ -200,17 +205,17 @@ class ObservabilityMiddleware:
                 size = len(message.get("body", b""))
                 exchange.sent += size
                 exchange.finished = not message.get("more_body", False)
-                self.signals.count("bytes", size, route=route)
+                self.signals._count("bytes", size, route=route)
                 if exchange.pending is not None and size:
                     kind, rows = exchange.pending
                     exchange.pending = None
                     if exchange.first is None:
                         exchange.first = now - exchange.start
-                        self.signals.seconds("first_frame", exchange.first)
+                        self.signals._seconds("first_frame", exchange.first)
                     exchange.rows += rows
                     exchange.frames += 1
-                    self.signals.count("frames", kind=kind)
-                    self.signals.seconds("delivery", now - started, kind=kind)
+                    self.signals._count("frames", kind=kind)
+                    self.signals._seconds("delivery", now - started, kind=kind)
 
             with request_context(ctx):
                 if sink is not None:

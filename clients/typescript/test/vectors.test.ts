@@ -52,14 +52,12 @@ test("v1 sync fixtures match Python validation and committed SQLite state", asyn
 });
 
 test("v1 bundle matches a fresh export of every host schema", () => {
-  const schemas = JSON.parse(
-    execFileSync(process.env.PYTHON ?? "python", ["schemas.py"], {
-      encoding: "utf8",
-    }),
-  );
-  for (const name of Object.keys(schemas)) schemas[name].title = name;
+  const bundle = execFileSync(process.env.PYTHON ?? "python", ["schemas.py"], {
+    encoding: "utf8",
+  });
+  assert.ok(bundle.includes('"maximum": 9223372036854775807'));
   assert.equal(
     readFileSync("generated/contracts.v1.json", "utf8"),
-    JSON.stringify({ version: 1, schemas }, null, 2) + "\n",
+    bundle,
   );
 });

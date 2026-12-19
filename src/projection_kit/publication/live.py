@@ -5,8 +5,8 @@ import json
 import logging
 from abc import ABC, abstractmethod
 from collections import defaultdict
-from collections.abc import AsyncGenerator, Callable, Iterable
-from contextlib import aclosing
+from collections.abc import AsyncGenerator, Callable, Iterable, Iterator
+from contextlib import aclosing, contextmanager
 from dataclasses import dataclass
 from functools import cached_property
 from time import perf_counter
@@ -32,6 +32,8 @@ from ..contracts.models import (
 from ..observability.logs import record
 from ..observability.signals import Operation, telemetry
 from ..synchronization.visibility import Visibility, coalesce, visibility_key
+
+__all__: tuple[str, ...] = ()
 
 logger = logging.getLogger(__name__)
 
@@ -199,6 +201,18 @@ class Projection[T: BaseModel](ABC):
         """
         ...
 
+    @contextmanager
+    def _index_build(self) -> Iterator[bool]:
+        """Admit one cold build per writer, including across suspended streams."""
+        if self._building_index:
+            yield False
+            return
+        self._building_index = True
+        try:
+            yield True
+        finally:
+            self._building_index = False
+
     def ensure_active(self) -> None:
         """Check that this writer can still serve requests.
 
@@ -231,7 +245,7 @@ class Projection[T: BaseModel](ABC):
 
         Use both topic sets so readers who lost access receive removals. On queue
         overflow discard hints and recover from the reader's last cursor."""
-        with telemetry().operation(Operation.PUBLISH):
+        with telemetry()._operation(Operation.PUBLISH):
             if changes:
                 self._plans.clear()
                 self._branches.clear()
@@ -248,7 +262,7 @@ class Projection[T: BaseModel](ABC):
                 entry = (change.seq, started_ns)
                 for reader in readers:
                     if reader.pending is not None:
-                        telemetry().queued(len(reader.pending) + 1, change.seq - reader.sequence)
+                        telemetry()._queued(len(reader.pending) + 1, change.seq - reader.sequence)
                         if len(reader.pending) >= self._ring.capacity:
                             record(
                                 logger,
@@ -257,14 +271,14 @@ class Projection[T: BaseModel](ABC):
                                 "Slow subscriber will replay from its cursor",
                             )
                             reader.pending = None
-                            telemetry().count("overflows")
+                            telemetry()._count("overflows")
                         else:
                             reader.pending.append(entry)
                     reader.ready.set()
             if changes:
-                telemetry().count("changes", len(changes))
-                telemetry().count("routed", routed)
-                telemetry().utilization((self.head - self._ring.floor) / self._ring.capacity)
+                telemetry()._count("changes", len(changes))
+                telemetry()._count("routed", routed)
+                telemetry()._utilization((self.head - self._ring.floor) / self._ring.capacity)
                 record(
                     logger,
                     logging.DEBUG,
@@ -325,7 +339,7 @@ class Projection[T: BaseModel](ABC):
             removes=tuple(key for key, row in final.items() if row is None),
         )
 
-        telemetry().seconds(
+        telemetry()._seconds(
             "frame", perf_counter() - started, kind="delta" if final else "progress"
         )
         return frame
@@ -335,7 +349,7 @@ class Projection[T: BaseModel](ABC):
     ) -> Frame[T]:
         started = perf_counter()
         frame = self.contracts.frame(start=None, through=end, upserts=tuple(rows), chunk=chunk)
-        telemetry().seconds("frame", perf_counter() - started, kind="snapshot")
+        telemetry()._seconds("frame", perf_counter() - started, kind="snapshot")
         return frame
 
     def _snapshot_pages(self, scope: Scope) -> AsyncGenerator[SnapshotPage[T]] | None:
@@ -427,7 +441,7 @@ class Projection[T: BaseModel](ABC):
         reader.sequence = cursor.seq if cursor else self.head
         signals = telemetry()
         started = perf_counter()
-        signals.subscribers(1)
+        signals._subscribers(1)
         watchers = self._watchers[visibility]
         watchers.add(reader)
         for topic in scope.topics:
@@ -472,8 +486,8 @@ class Projection[T: BaseModel](ABC):
                 self._plans.pop(visibility, None)
             elif not watchers:
                 del self._watchers[visibility]
-            signals.subscribers(-1)
-            signals.seconds("lifetime", perf_counter() - started)
+            signals._subscribers(-1)
+            signals._seconds("lifetime", perf_counter() - started)
             for topic in scope.topics:
                 self._index[topic].remove(reader)
                 if not self._index[topic]:

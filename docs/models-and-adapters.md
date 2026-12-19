@@ -206,7 +206,7 @@ For an in-memory callback, use [direct JSON emissions](#direct-json-emissions). 
 
 The optional PostgreSQL sender and its SQL template ship in the package. Install the `postgresql` extra. Pass the schema-qualified [report table above](#mirror-selected-fields-to-postgresql) with its stable text primary key. Use simple SQL identifiers and match model fields to physical column names. Omit private fields entirely. The trigger references only selected columns.
 
-Use a dedicated report for this managed destination. The host creates the report table and owns its database engine. Choose a stable receiver name unique in the schema. The queue is named `<destination>_outbox`. Each column must match the Pydantic field name. Validation and serialization aliases that remap columns are rejected.
+Use a dedicated report for this managed destination. The host creates the report table and owns its database engine. Choose a stable receiver name unique in the schema. The queue is named `<destination>_outbox`. For every selected field, the Pydantic name, SQLAlchemy column key and physical column name must agree. Managed delivery rejects swapped keys and remapping aliases before installation. Standalone mirrors and outboxes retain their own mappings.
 
 ```python
 from projection_kit.emissions.delivery import EmissionDestination, PostgreSQLDelivery
@@ -265,6 +265,8 @@ class Changes(BaseModel, frozen=True, extra="forbid", strict=True):
 An insert includes every selected field. After acknowledgement, changing only the assignee to null sends `{"assignee":null}`. When consuming in Python, use `update.changes.model_fields_set` to distinguish omission from clearing. Nested columns replace their entire value. The mirror and trigger compare stored JSONB text to distinguish nested `1` from `1.0`. PostgreSQL may normalize inputs before storage. No timer is needed. A field changed back before delivery keeps its latest value because a previous attempt may already have reached the receiver. Changes during a send can repeat fields in a newer delivery. Apply patches idempotently.
 
 ### Upgrade a PostgreSQL sender
+
+Pause the sender and check each selected column’s `key` and `name` against the model. A previously accepted swap could have sent one field under another name. Reconcile affected report rows, pending deliveries and receiver state against the source before resuming. Correcting the table definition alone cannot repair events already delivered.
 
 Reuse a complete 0.5.2 queue with the same destination, report table, selected columns and delivery sequence. The sender requires the `last_ack` column and a matching, non-null `wire_projection` in `pk_emission_targets`. The projection name defaults to the report table name. Installation no longer alters incomplete tables or adopts an unregistered queue.
 

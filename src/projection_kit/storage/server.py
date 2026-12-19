@@ -256,7 +256,7 @@ async def acquire_lease(db: AsyncEngine, partition: str, *, wait: bool) -> Async
                     await conn.execute(
                         update(state).where(state.c.space == space).values(epoch=epoch)
                     )
-            telemetry().count("writer_acquisitions", kind="first" if epoch == 1 else "reacquired")
+            telemetry()._count("writer_acquisitions", kind="first" if epoch == 1 else "reacquired")
             record(
                 logger, logging.INFO, "writer.acquired", "Acquired writer", epoch=epoch, head=head
             )

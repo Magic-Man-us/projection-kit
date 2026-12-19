@@ -38,6 +38,21 @@ from projection_kit.workspace.subscriptions import WorkspaceIdentity
 
 For [shared configuration](configuration.md#configure-multiple-datasets), use `DatasetPlan` and `DatasetSettings` from `projection_kit.configuration.plans`. Optional environment and YAML loaders live in `projection_kit.configuration.environment`.
 
+### Changes since 0.6.0
+
+The ten root imports and HTTP contract are unchanged. These Python API changes are breaking. Removed names have no aliases.
+
+| If your application used | Use this now |
+| --- | --- |
+| `SqlProjection` or a writer session ID | Enter `storage.sql.writer(...)` and type the result as `publication.snapshots.SnapshotProjection`. The writer owns its lease. |
+| `PollingJob` subclasses | Pass your source to `Poller`, `SnapshotPoller` or `ChangeFeed`. Register those instances directly. For independent callbacks see [polling](ingestion.md#resume-a-paged-window). |
+| A `Channel` constructor or replica callback bundle | Use `transport.channels.channel(...)` and `replica.group.destination(...)`. Keep the resulting `Channel` and `ReplicaBinding` handles and pass them to `create_multiplex_app` and `ReplicaGroup` respectively. Only `name` is public on either handle. |
+| Direct validator calls or `Contracts.history` | Construct the model or use `model_validate`. Read committed history through the writer’s `catchup` stream. |
+| Recorder methods on `Telemetry` or the `projection_trace` log field | Supply OpenTelemetry providers through [Telemetry](observability.md#custom-providers-and-audit-fields), use application instruments for custom metrics and read `trace_id`. |
+| Mutable `DatasetPlan.projections` | Construct a fresh [validated plan](configuration.md#configure-multiple-datasets) before starting the client. |
+
+Before restarting a managed PostgreSQL sender, [check the report mapping and queued events](models-and-adapters.md#upgrade-a-postgresql-sender).
+
 ### Migrating existing imports
 
 **0.6.0 is a breaking release.** Install with Python 3.12+ and Pydantic 2.12 or newer within 2.x. Keep the ten root imports above. Replace flat module imports and subpackage imports using the table below. For example, replace `from projection_kit.workspace import ProjectionClient` with `from projection_kit.workspace.client import ProjectionClient`. Import `Engine` from `projection_kit.publication.engine` and `Projection` from the root.
@@ -76,10 +91,10 @@ Find the name in the second column and prefix its module with `projection_kit.`.
 | `ingestion.inventory` | `DatabaseSource`, `InventoryColumns`, `reserve_revisions`, `revision_counters` |
 | `ingestion.polling` | `Poller`, `RequestSource`, `SnapshotPoller`, `SnapshotSource` |
 | `ingestion.registry` | `ProjectionRegistry` |
-| `ingestion.scheduling` | `PollingJob`, `run_polling` |
+| `ingestion.scheduling` | `run_polling` |
 | `ingestion.windows` | `Phase`, `Progress`, `WindowPage`, `WindowPoller`, `WindowSource` |
 | `observability.context` | `AuditEvent`, `AuditSink`, `RequestContext`, `current_request` |
-| `observability.logs` | `JsonFormatter`, `configure_logging` |
+| `observability.logs` | `ContextFilter`, `JsonFormatter`, `configure_logging` |
 | `observability.reporting` | `reporting` |
 | `observability.signals` | `Telemetry`, `telemetry` |
 | `publication.engine` | `Engine` |
@@ -87,12 +102,12 @@ Find the name in the second column and prefix its module with `projection_kit.`.
 | `query.compiler` | `compile_view` |
 | `query.models` | `Group`, `PagePosition`, `Predicate`, `View` |
 | `query.sqlite` | `configure_indexes`, `explain`, `read` |
-| `replica.group` | `ReplicaGroup`, `destination` |
+| `replica.group` | `ReplicaBinding`, `ReplicaGroup`, `destination` |
 | `replica.sqlite` | `Replica` |
 | `storage.base` | `Storage` |
 | `storage.journal` | `Journal` |
 | `storage.server` | `database`, `install` |
-| `storage.sql` | `SqlProjection`, `writer` |
+| `storage.sql` | `writer` |
 | `transport.api` | `Identify`, `create_app`, `create_multiplex_app` |
 | `transport.channels` | `Authorize`, `Channel`, `channel` |
 | `transport.write_api` | `Writer`, `add_ingestion` |
@@ -245,7 +260,7 @@ Embedded SQLite collection uses the same direct read as `view.sync(scope, cursor
 Keep using `catchup` for disk-backed staging.
 
 For an embedded projection, call `await view.checkpoint(scope)` with a trusted reader grant.
-The [Checkpoint](../src/projection_kit/publication/engine.py) returned by this method binds the reader cursor,
+The [Checkpoint](../src/projection_kit/publication/snapshots.py) returned by this method binds the reader cursor,
 source watermark, visible row count and Python repair root (`py-v1`, 64 lowercase hexadecimal characters) at one point in time.
 Keep this object local. Its scope contains the trusted grants. The package root and wire format
 are unchanged.

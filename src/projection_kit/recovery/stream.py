@@ -18,6 +18,8 @@ from .index import Index
 from .limits import ANSWER_SECONDS, MAX_BYTES, MAX_INDEXED_PENDING, MAX_PENDING
 from .protocol import Answer, Offer, Patch, Tree, difference
 
+__all__: tuple[str, ...] = ()
+
 type Pending = dict[tuple[str, str, str], tuple[bytes, asyncio.Future[Answer]]]
 
 
@@ -120,7 +122,7 @@ async def repair[T: BaseModel](
         or receipt.cursor.seq < base.seq
         or receipt.cursor.binding != base.binding
     ):
-        telemetry().count("repair_decisions", reason="ineligible")
+        telemetry()._count("repair_decisions", reason="ineligible")
         if isinstance(source, tuple):
             yield source[0]
         return
@@ -175,7 +177,7 @@ async def repair[T: BaseModel](
                 if remaining <= 0:
                     reason = "offer_cost"
                     break
-                telemetry().count("repair_work", len(offer.branches), kind="offered_buckets")
+                telemetry()._count("repair_work", len(offer.branches), kind="offered_buckets")
                 yield offer
                 try:
                     peer = await asyncio.wait_for(answer, timeout=ANSWER_SECONDS)
@@ -215,13 +217,13 @@ async def repair[T: BaseModel](
                 if patch is None:
                     reason = "patch_budget"
                     break
-                telemetry().count(
+                telemetry()._count(
                     "repair_work", len(patch.upserts) + len(patch.removes), kind="patch_rows"
                 )
-                telemetry().count("repair_decisions", reason="patch")
+                telemetry()._count("repair_decisions", reason="patch")
                 yield patch
                 return
-        telemetry().count("repair_decisions", reason=reason)
+        telemetry()._count("repair_decisions", reason=reason)
     finally:
         session.pending.pop((nonce, rid, name), None)
         answer.cancel()

@@ -1,6 +1,10 @@
 """Validated dataset policies for publishers and workspaces, independent of settings sources."""
 
-from pydantic import Field, PositiveInt, field_validator
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import TYPE_CHECKING
+
+from pydantic import Field, PositiveInt, field_serializer, field_validator
 
 from ..contracts.catalog import IndexPaths
 from ..contracts.models import Contract
@@ -69,11 +73,16 @@ class DatasetPlan(Contract):
         ValidationError: Invalid dataset names, settings or number of enabled channels.
     """
 
-    projections: dict[str, DatasetSettings] = Field(min_length=1)
+    # Settings inspects the concrete input type to decode nested environment
+    # values. Freeze the validated dictionary only after source resolution.
+    if TYPE_CHECKING:
+        projections: Mapping[str, DatasetSettings]
+    else:
+        projections: dict[str, DatasetSettings] = Field(min_length=1)
 
     @field_validator("projections")
     @classmethod
-    def validate_names(cls, value: dict[str, DatasetSettings]) -> dict[str, DatasetSettings]:
+    def _validate_names(cls, value: Mapping[str, DatasetSettings]) -> Mapping[str, DatasetSettings]:
         """Use the same names and active subscription limit as the sync protocol.
 
         Args:
@@ -91,7 +100,13 @@ class DatasetPlan(Contract):
                 raise ValueError("use lowercase dataset names without double underscores")
         if sum(item.enabled for item in value.values()) > MAX_SUBSCRIPTIONS:
             raise ValueError("too many active projections")
-        return value
+        return MappingProxyType(dict(value))
+
+    @field_serializer("projections")
+    def _serialize_projections(
+        self, value: Mapping[str, DatasetSettings]
+    ) -> dict[str, DatasetSettings]:
+        return dict(value)
 
     @property
     def active(self) -> dict[str, DatasetSettings]:

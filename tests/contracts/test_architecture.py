@@ -15,7 +15,7 @@ PACKAGE = Path(projection_kit.__file__).parent
 # Keep these dependency budgets at the level a contributor can reason about.
 # A dotted target permits one specific collaboration across an owner boundary.
 DEPENDENCIES = {
-    "contracts": {"synchronization.history"},
+    "contracts": set(),
     "configuration": {"contracts"},
     "synchronization": {"contracts"},
     "observability": {"contracts"},

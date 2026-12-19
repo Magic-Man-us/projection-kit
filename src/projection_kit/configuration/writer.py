@@ -1,5 +1,6 @@
 """Storage choices and writer settings shared by embedded and server deployments."""
 
+from datetime import timedelta
 from typing import Annotated, Literal
 
 from pydantic import Field, NonNegativeInt, PositiveInt, SecretStr
@@ -8,6 +9,10 @@ from ..contracts.models import Contract, Key
 from . import defaults
 
 __all__ = ["PollSettings"]
+
+
+_MAX_SECONDS = timedelta.max // timedelta(seconds=1)
+_MAX_MILLISECONDS = timedelta.max // timedelta(milliseconds=1)
 
 
 class PollSettings(Contract):
@@ -27,9 +32,13 @@ class PollSettings(Contract):
 
     interval: float = Field(default=defaults.POLL_SECONDS, gt=0, allow_inf_nan=False)
     scan_interval: float | None = Field(default=None, gt=0, allow_inf_nan=False)
-    reconcile_seconds: PositiveInt | None = None
-    overlap_ms: NonNegativeInt = defaults.OVERLAP_SECONDS * 1000
-    checkpoint_ms: NonNegativeInt = defaults.CHECKPOINT_SECONDS * 1000
+    reconcile_seconds: PositiveInt | None = Field(default=None, le=_MAX_SECONDS)
+    overlap_ms: NonNegativeInt = Field(
+        default=defaults.OVERLAP_SECONDS * 1000, le=_MAX_MILLISECONDS
+    )
+    checkpoint_ms: NonNegativeInt = Field(
+        default=defaults.CHECKPOINT_SECONDS * 1000, le=_MAX_MILLISECONDS
+    )
 
     def _validate_incremental(self) -> None:
         """Check source compatibility before acquiring storage or using a direct poller."""

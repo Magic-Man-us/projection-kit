@@ -4,6 +4,8 @@ import hmac
 
 from ..contracts.models import Cursor, Resume
 
+__all__: tuple[str, ...] = ()
+
 
 def channel_key(secret: bytes, name: str) -> bytes:
     return hmac.digest(secret, b"projection:" + name.encode(), "sha256") if name else secret

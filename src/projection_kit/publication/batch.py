@@ -12,6 +12,8 @@ from ..contracts.models import Change, Contracts, Observation, Row, same_fields
 from ..merkle.fingerprint import stored_leaf
 from ..observability.signals import telemetry
 
+__all__: tuple[str, ...] = ()
+
 type Revisions[T: BaseModel] = dict[str, dict[int, Observation[T]]]
 
 
@@ -61,11 +63,11 @@ class Batch[T: BaseModel]:
 
     def recorded(self, total: int, metadata: bool, pruned: int) -> None:
         signals = telemetry()
-        signals.count("observations", total)
-        signals.count("stale", self.stale)
-        signals.count("duplicates", self.duplicates)
-        signals.count("coalesced", total - len(self.writes) - self.stale - self.duplicates)
-        signals.count("db_writes", len(self.writes) + len(self.changes) + int(metadata) + pruned)
+        signals._count("observations", total)
+        signals._count("stale", self.stale)
+        signals._count("duplicates", self.duplicates)
+        signals._count("coalesced", total - len(self.writes) - self.stale - self.duplicates)
+        signals._count("db_writes", len(self.writes) + len(self.changes) + int(metadata) + pruned)
 
 
 def plan[T: BaseModel](

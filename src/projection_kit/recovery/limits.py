@@ -8,6 +8,8 @@ from typing import Annotated
 
 from pydantic import Field
 
+__all__: tuple[str, ...] = ()
+
 Digest = Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 
 # Frozen views and durable checkpoints

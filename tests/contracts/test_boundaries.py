@@ -171,7 +171,7 @@ def test_tracing_does_not_replace_application_errors() -> None:
     provider.get_tracer.return_value.start_span.return_value = span
     signals = Telemetry(tracer_provider=provider)
     error = RevisionConflict("original")
-    with pytest.raises(RevisionConflict) as exc, signals.operation(Operation.COMMIT):
+    with pytest.raises(RevisionConflict) as exc, signals._operation(Operation.COMMIT):
         raise error
     assert exc.value is error
     span.end.assert_called_once()

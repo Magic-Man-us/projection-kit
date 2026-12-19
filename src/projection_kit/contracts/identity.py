@@ -11,6 +11,8 @@ from typing import Any
 from pydantic import BaseModel, RootModel, ValidationError
 from pydantic_core import to_json, to_jsonable_python
 
+__all__: tuple[str, ...] = ()
+
 MAX_POSITION = 2**63 - 1
 
 

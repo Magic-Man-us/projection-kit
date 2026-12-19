@@ -6,6 +6,8 @@ from pydantic import BaseModel
 
 from ..contracts.models import Change, Row, Scope
 
+__all__: tuple[str, ...] = ()
+
 type Visibility = tuple[str | None, str, frozenset[str]]
 
 

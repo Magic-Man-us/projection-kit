@@ -4,11 +4,13 @@ import argparse
 import hashlib
 import os
 import subprocess
+import tarfile
 import tempfile
 from pathlib import Path
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
+ATTRIBUTION = ("LICENSE", "NOTICE")
 TESTS = ("python", "-m", "pytest", "-q", "tests")
 
 
@@ -21,6 +23,14 @@ def verify_wheel(wheel: Path) -> None:
         if path.suffix == ".py" or path.name in {"py.typed", "outbound.sql"}
     }
     with ZipFile(wheel) as archive:
+        distribution, version, _ = wheel.name.split("-", 2)
+        for name in ATTRIBUTION:
+            member = f"{distribution}-{version}.dist-info/licenses/{name}"
+            if (
+                member not in archive.namelist()
+                or archive.read(member) != (ROOT / name).read_bytes()
+            ):
+                raise RuntimeError(f"Missing or changed attribution file: {name}")
         packaged = {
             name: archive.read(name)
             for name in archive.namelist()
@@ -70,6 +80,12 @@ def main() -> None:
         uv("build", "--out-dir", directory)
         (wheel,) = Path(directory).glob("*.whl")
         verify_wheel(wheel)
+        (source,) = Path(directory).glob("*.tar.gz")
+        with tarfile.open(source) as archive:
+            for name in ATTRIBUTION:
+                member = archive.extractfile(f"{source.name.removesuffix('.tar.gz')}/{name}")
+                if member is None or member.read() != (ROOT / name).read_bytes():
+                    raise RuntimeError(f"Missing or changed source attribution file: {name}")
         print(wheel.name, hashlib.sha256(wheel.read_bytes()).hexdigest(), flush=True)
 
         # Never let a checkout or editable install satisfy a wheel qualification run.

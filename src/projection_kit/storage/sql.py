@@ -23,7 +23,7 @@ from ..publication.batch import Batch, Revisions, check_watermark, group_revisio
 from ..publication.live import SnapshotPage
 from ..publication.snapshots import SnapshotProjection
 from ..recovery.metadata import MAX_VIEWS, tick
-from ..synchronization.history import history_record
+from ..synchronization.history import decode_history, history_record
 from ..synchronization.tasks import finish, run_owned
 from ..synchronization.visibility import Visibility, visibility_key
 
@@ -34,7 +34,7 @@ with optional_dependency(("postgresql", "mysql"), "sqlalchemy"):
 
     from .server import Lease, acquire_lease, history, rows, state, views
 
-__all__ = ["SqlProjection", "writer"]
+__all__ = ["writer"]
 
 
 @asynccontextmanager
@@ -49,7 +49,7 @@ async def writer[T: BaseModel](
     wait: bool = False,
     snapshot_limit: int = defaults.SNAPSHOT_LIMIT,
     snapshot_bytes: int = defaults.SNAPSHOT_BYTES,
-) -> AsyncIterator["SqlProjection[T]"]:
+) -> AsyncIterator[SnapshotProjection[T]]:
     """With wait=True, take over automatically when the current session exits.
 
     Args:
@@ -81,7 +81,7 @@ async def writer[T: BaseModel](
     defaults.positive_int("snapshot_limit", snapshot_limit)
     defaults.positive_int("snapshot_bytes", snapshot_bytes)
     async with acquire_lease(db, partition, wait=wait) as lease:
-        owner = SqlProjection(
+        owner = _SqlProjection(
             model, lease, capacity, retention, chunk_size, snapshot_limit, snapshot_bytes
         )
         try:
@@ -117,7 +117,7 @@ class _Snapshot:
             return self.file.readline()
 
 
-class SqlProjection[T: BaseModel](SnapshotProjection[T]):
+class _SqlProjection[T: BaseModel](SnapshotProjection[T]):
     """Use writer() to acquire this projection. A lost session must be replaced.
 
     Args:
@@ -149,7 +149,7 @@ class SqlProjection[T: BaseModel](SnapshotProjection[T]):
         self._repair_db = self
         self._db = lease.connection
         self._space = lease.space
-        self.session_id = lease.session
+        self._session_id = lease.session
         self._epoch = lease.epoch
         self._mark = lease.mark
         self._retention = retention
@@ -183,7 +183,7 @@ class SqlProjection[T: BaseModel](SnapshotProjection[T]):
     def _lose_owner(self) -> None:
         if not self._retired:
             self._retire()
-            telemetry().count("writer_losses")
+            telemetry()._count("writer_losses")
 
     async def _validate_read(self) -> None:
         """Share a lease check only with requests queued before its SELECT."""
@@ -217,7 +217,7 @@ class SqlProjection[T: BaseModel](SnapshotProjection[T]):
                 Reopen the writer before retrying.
         """
         started_ns = time_ns()
-        with telemetry().operation(Operation.COMMIT):
+        with telemetry()._operation(Operation.COMMIT):
             count, observations = group_revisions(batch)
             async with self._lock:
                 self.ensure_active()
@@ -237,7 +237,7 @@ class SqlProjection[T: BaseModel](SnapshotProjection[T]):
                                 ).where(state.c.space == space)
                             )
                         ).one()
-                        if tuple(current[:3]) != (self._epoch, head, self.session_id):
+                        if tuple(current[:3]) != (self._epoch, head, self._session_id):
                             raise WriterUnavailable("stale partition owner or head")
                         if not observations and mark is None:
                             return 0
@@ -272,7 +272,7 @@ class SqlProjection[T: BaseModel](SnapshotProjection[T]):
         db, space = self._db, self._space
         keys = {identity_hash(key): key for key in observations}
         stored = {}
-        for group in batched(keys, 500):
+        for group in batched(keys, defaults.LOOKUP_BATCH_SIZE):
             existing = await db.execute(
                 select(rows.c.identity_hash, rows.c.revision, rows.c.payload).where(
                     rows.c.space == space, rows.c.identity_hash.in_(group)
@@ -463,7 +463,7 @@ class SqlProjection[T: BaseModel](SnapshotProjection[T]):
                 .where(history.c.space == self._space, history.c.seq > start, history.c.seq <= end)
                 .order_by(history.c.seq)
             )
-        return self.contracts.history(records.tuples(), start, end, self.generation)
+        return decode_history(self.contracts.change, records.tuples(), start, end, self.generation)
 
     async def catchup(self, scope: Scope, cursor: Cursor | None = None) -> AsyncGenerator[Frame[T]]:
         """Yield replay frames or a replacement snapshot.
@@ -484,12 +484,12 @@ class SqlProjection[T: BaseModel](SnapshotProjection[T]):
         self.ensure_active()
         if cursor and cursor.binding == self.binding(scope) and cursor.seq <= self.head:
             end = Cursor(binding=cursor.binding, seq=self.head)
-            with telemetry().operation(Operation.REPLAY):
+            with telemetry()._operation(Operation.REPLAY):
                 source, changes = await self._history(cursor.seq, end.seq)
                 if changes is not None:
                     if source == "ring":
                         await self._validate_read()
-                    telemetry().count("replay", source=source)
+                    telemetry()._count("replay", source=source)
             if changes is not None:
                 start = cursor.seq
                 if not changes:
@@ -569,12 +569,12 @@ class SqlProjection[T: BaseModel](SnapshotProjection[T]):
         self, scope: Scope, *, initial: bool = True
     ) -> AsyncGenerator[SnapshotPage[T]]:
         """Read immutable bytes at independent offsets. No model crosses readers."""
-        telemetry().count("replay", source="initial" if initial else "snapshot")
+        telemetry()._count("replay", source="initial" if initial else "snapshot")
         binding = self.binding(scope)
         try:
             started = perf_counter()
             async with self._acquire_snapshot(scope) as shared:
-                telemetry().seconds("snapshot_admission", perf_counter() - started)
+                telemetry()._seconds("snapshot_admission", perf_counter() - started)
                 head, size = await asyncio.shield(shared.build)
                 end = Cursor(binding=binding, seq=head)
                 offset = index = 0

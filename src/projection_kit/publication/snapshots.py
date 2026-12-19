@@ -224,16 +224,14 @@ class SnapshotProjection[T: BaseModel](Projection[T]):
         cursor = Cursor(binding=self.binding(scope), seq=self.head)
         mark = self.watermark
         index = await lookup(self, scope, typed=True)
-        if index is None and not self._building_index:
-            self._building_index = True
-            try:
-                snapshot = await self._collect(scope, None, bounded=True)
-                if snapshot is not None:
-                    index = await build_index(
-                        self, scope, snapshot.through.seq, snapshot.upserts, typed=True
-                    )
-            finally:
-                self._building_index = False
+        if index is None:
+            with self._index_build() as admitted:
+                if admitted:
+                    snapshot = await self._collect(scope, None, bounded=True)
+                    if snapshot is not None:
+                        index = await build_index(
+                            self, scope, snapshot.through.seq, snapshot.upserts, typed=True
+                        )
         self.ensure_active()
         if (
             self.head != cursor.seq

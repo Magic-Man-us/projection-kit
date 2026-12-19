@@ -12,7 +12,7 @@ from ..contracts.errors import RevisionConflict
 from ..contracts.models import Contract, Key, Observation, PositivePosition, Row, instance
 from ..observability.signals import Operation, telemetry
 from ..publication.live import Projection
-from .scheduling import PollingJob
+from .scheduling import _PollingJob
 
 __all__ = ["ChangeFeed", "ChangeSource", "Revision"]
 
@@ -47,7 +47,7 @@ class ChangeSource[S: BaseModel](Protocol):
         ...
 
 
-class ChangeFeed[S: BaseModel, T: BaseModel](PollingJob):
+class ChangeFeed[S: BaseModel, T: BaseModel](_PollingJob):
     """Replay committed source revisions into a dedicated projection.
 
     For in-process writes, drain on startup and use write for each transaction.
@@ -138,11 +138,11 @@ class ChangeFeed[S: BaseModel, T: BaseModel](PollingJob):
 
     async def _drain(self, remaining: int | None = None) -> int:
         total = 0
-        with telemetry().operation(Operation.POLL):
+        with telemetry()._operation(Operation.POLL):
             while True:
                 self.engine.ensure_active()
                 mark = self.engine.watermark
-                with telemetry().operation(Operation.FETCH):
+                with telemetry()._operation(Operation.FETCH):
                     records = await self.source.read_after(mark, self.batch_size + 1)
                 if len(records) > self.batch_size + 1:
                     raise RevisionConflict("inventory exceeded requested batch size")
