@@ -329,7 +329,7 @@ Use pytest for Python tests. Each test inherits or declares one primary marker. 
 
 | Scope | Local command |
 | --- | --- |
-| Unit tests and in-memory behavior | `uv run --locked --all-extras python -m pytest -m unit` |
+| [Unit tests on GitHub](../.github/workflows/tests.yml) | `uv run --python 3.12 --locked --all-extras python -m pytest -q -m "unit and not benchmark"` |
 | Local integration without database servers | `uv run --locked --all-extras python -m pytest -m "integration and not database"` |
 | Database integration only | `uv run --locked --all-extras python -m pytest -m database` |
 | All benchmarks including two load profiles of 30 minutes each by default | `uv run --locked --all-extras python -m pytest -s -m benchmark --run-benchmarks` |
@@ -339,7 +339,7 @@ Set `PG_TEST_URL` and `MYSQL_TEST_URL` only for disposable servers. Database tes
 
 ## Maintenance checks
 
-Run `python scripts/check.py` from a checkout with Python 3.12+ and uv. The default checks the lockfile, Ruff, formatting and strict mypy. It builds a source archive and then builds the wheel from that archive. It compares every packaged module and the typing marker against the checkout, prints the wheel SHA-256, installs the wheel in a fresh environment with locked dependencies, checks dependency consistency and verifies the package location before running tests. The version matrix reuses that wheel in a separate environment for each Python version. [Guide tests](../tests/documentation/test_guides.py) execute Markdown Python blocks with local fixtures, check JSON examples and local links, run the copied demo outside the checkout and verify the generated HTTP routes and signed reconnect request. [API tests](../tests/contracts/test_public_api.py) check root imports, retired aliases and canonical imports, runtime annotations, parameter help and recovery docstrings. Run benchmarks and external integrations separately. It ignores server database URLs. No hosted CI or scheduled jobs are required.
+Run `python scripts/check.py` from a checkout with Python 3.12+ and uv. The default checks the lockfile, Ruff, formatting and strict mypy. It builds a source archive and then builds the wheel from that archive. It compares every packaged module and the typing marker against the checkout, prints the wheel SHA-256, installs the wheel in a fresh environment with locked dependencies, checks dependency consistency and verifies the package location before running tests. The version matrix reuses that wheel in a separate environment for each Python version. [Guide tests](../tests/documentation/test_guides.py) execute Markdown Python blocks with local fixtures, check JSON examples and local links, run the copied demo outside the checkout and verify the generated HTTP routes and signed reconnect request. [API tests](../tests/contracts/test_public_api.py) check root imports, retired aliases and canonical imports, runtime annotations, parameter help and recovery docstrings. Run benchmarks and external integrations separately. It ignores server database URLs. GitHub runs the unit tests on pushes and pull requests to `main`. Run the release matrix locally.
 
 | When | Command | Coverage |
 | --- | --- | --- |
