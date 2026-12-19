@@ -275,6 +275,7 @@ def test_selected_fields_and_status() -> None:
 
     class Item(BaseModel):
         name: str = Field(min_length=1)
+        team: str = Field(default_factory=lambda: "payments", validate_default=True)
         owner: str | None
         secret: str
 
@@ -285,7 +286,9 @@ def test_selected_fields_and_status() -> None:
             events.append(event)
             assert (await dest.status()).state == "running"
 
-        dest = EmissionDestination.from_model(Item, include={"owner", "name"}, publish=publish)
+        dest = EmissionDestination.from_model(
+            Item, include={"owner", "name", "team"}, publish=publish
+        )
         await dest.install()
         adapter = ModelAdapter(source=Item, key=lambda item: "X", topics=lambda item: {"payments"})
         with Journal(Item) as journal:
@@ -297,7 +300,10 @@ def test_selected_fields_and_status() -> None:
             status = await dest.status()
             assert status.state == "idle" and status.checkpoint == cursor
             assert status.pending == 0 and status.last_acknowledged_id == 2
-            assert events[0].changed_fields == {"owner", "name"}
+            assert events[0].changed_fields == {"owner", "name", "team"}
+            assert events[0].changes is not None and events[0].changes.team == "payments"
+            assert events[1].changes is not None and events[1].changes.team is None
+            assert events[1].changed_fields == {"owner"}
             assert events[1].changed("owner") and not events[1].changed("name")
             assert events[1].model_dump()["changes"] == {"owner": None}
             assert not events[1].is_removal
@@ -324,6 +330,8 @@ def test_alias_and_unknown_selection_fail_before_delivery() -> None:
 
     with pytest.raises(ValueError, match="alias"):
         EmissionDestination(model=Wrong, publish=fail)
+    with pytest.raises(ValueError, match="alias"):
+        EmissionDestination.from_model(Wrong, include={"state"}, publish=fail)
 
     async def run() -> None:
         with Journal(Status) as journal:

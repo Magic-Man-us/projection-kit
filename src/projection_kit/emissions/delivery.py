@@ -3,15 +3,11 @@
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
-from copy import copy
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    create_model,
-)
+from pydantic import BaseModel, ConfigDict, create_model
+from pydantic.fields import FieldInfo
 
 from ..contracts.adapters import project_value
 from ..contracts.errors import ReplayError
@@ -160,11 +156,13 @@ class EmissionDestination[T: BaseModel](ManagedDestination):
             raise ValueError("include must select declared source fields")
         definitions: dict[str, Any] = {}
         for name in sorted(include):
-            field = copy(source.model_fields[name])
-            field.default_factory = None
-            field.default = None
-            field.validate_default = False
-            definitions[name] = (field.annotation, field)
+            # Keep constraints and nullability. Omitted fields must never run a
+            # source default factory or count as an explicit update.
+            field = source.model_fields[name]
+            definitions[name] = (
+                Annotated[field.annotation, field],
+                FieldInfo.from_field(default=None, default_factory=None, validate_default=False),
+            )
         patch = create_model(
             f"{source.__name__}Patch",
             __config__=ConfigDict(extra="forbid", strict=True, frozen=True),
