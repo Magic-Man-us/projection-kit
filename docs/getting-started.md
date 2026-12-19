@@ -16,7 +16,7 @@ Run these commands in that directory. Substitute your wheel’s filename if it d
 
 ```sh
 uv venv --python 3.12
-uv pip install "./projection_kit-0.6.0-py3-none-any.whl[client,http]"
+uv pip install "./projection_kit-0.7.0-py3-none-any.whl[client,http]"
 uv run python demo.py
 ```
 

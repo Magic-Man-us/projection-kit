@@ -4,7 +4,7 @@
 
 - Preserve the [ten root imports](../tests/contracts/test_public_api.py), [module imports](reference.md#public-imports) and documented call patterns for publishing, subscribing and reading. Keep configuration sources and telemetry destinations application-owned.
 - Keep request IDs mandatory for sync and document writes. The [configuration checks](../tests/configuration/test_configuration.py) verify that the SQLite path default stays local to storage.
-- Use the [0.6.0 upgrade guide](reference.md#migrating-existing-imports) when moving callers and stored data. Reject unsupported layouts without rewriting them.
+- Use the [0.7.0 upgrade guide](reference.md#upgrading-to-070) for Python API changes. For versions before 0.6.0, also check [imports and stored data](reference.md#migrating-existing-imports). Reject unsupported layouts without rewriting them.
 - The [HTTP tests](../tests/transport/test_server.py) pin the required sync fields, event names, revocation error and a synthetic receipt captured from a wheel rebuilt from the 0.5.0 source. The tests reopen the replica and resume delivery. Preserve the old receipt as a compatibility check when adding a new version.
 - Use one to ten workspaces for routine checks. Run the [release matrix](reference.md#maintenance-checks) before publishing. Record larger performance experiments separately when an application needs them.
 
@@ -21,9 +21,9 @@ A projection is a collection of typed records with stable keys. A snapshot descr
 - Define shared tests for durable installation, live subscriptions, multiplexing and repair before adding another client. See the [current client capabilities](clients.md#choose-an-integration).
 - Have a new contributor follow the [ticket demo](getting-started.md#run-the-whole-path) and adapt it to a second model.
 
-## Review after 0.6.0
+## Version 0.7.0
 
-See [breaking API changes](reference.md#changes-since-060) before upgrading. The installed Python 3.12 wheel retained ten root imports. Across all documented classes the number of distinct public package methods fell from 117 to 95, excluding properties, special methods and third-party code. All 25 internal implementation modules now declare empty exports. The [API checks](../tests/contracts/test_public_api.py) inspect every module.
+See [breaking API changes](reference.md#upgrading-to-070) before upgrading. The installed Python 3.12 wheel retained ten root imports. Across all documented classes the number of distinct public package methods fell from 117 to 95, excluding properties, special methods and third-party code. All 25 internal implementation modules now declare empty exports. The [API checks](../tests/contracts/test_public_api.py) inspect every module.
 
 - The [revision tests](../tests/ingestion/test_inventory.py) cover the final signed 64-bit position on SQLite, PostgreSQL and MySQL. The [delivery tests](../tests/emissions/test_emissions.py) reject swapped mappings and check snapshot and delta fields on PostgreSQL.
 - The wheel and source distribution passed strict Twine checks with identical LICENSE and NOTICE files. All 17 TypeScript tests passed, including comparison with the Python schema export.
