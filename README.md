@@ -1,5 +1,7 @@
 # Projection Kit
 
+[![Unit tests](https://github.com/Magic-Man-us/projection-kit/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Magic-Man-us/projection-kit/actions/workflows/tests.yml)
+
 [Quick start](#quick-start) · [Installation](docs/getting-started.md#install-outside-the-repository) · [Examples](examples/) · [API reference](docs/reference.md) · [LLM quickstart](docs/llm-quickstart.md) · [llms.txt](llms.txt)
 
 **Projection Kit keeps a local copy of the records each user can access and updates it as things change.**
