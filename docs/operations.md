@@ -10,7 +10,7 @@ For an incremental source, use `async with open_projection(Build, settings, sour
 
 If a background poller is cancelled before its first scan or an upstream request is cancelled independently of shutdown, the managed polling context raises an exception group containing `ProjectionError`. A registry records the failure under the job name in `registry.failures` and keeps other jobs running. Include that mapping in host readiness checks. The registry records interruptions that precede shutdown even when the host exits before the worker callback runs. A handled polling failure leaves the host’s cancellation count unchanged. Normal context shutdown and joint cancellation of the host and its workers leave the failure mapping unchanged.
 
-Omit `source` if the application already owns a durable ingestion workflow. Call `await engine.commit(batch, mark)` after each source transaction. For managed timing, import `PollSettings` from `projection_kit.polling` and pass `Settings(backend=backend, polling=PollSettings(interval=2.0, overlap_ms=5000, checkpoint_ms=60000))`. The interval is the minimum spacing in seconds between requests, including pages. For full snapshots use [SnapshotPoller](../src/projection_kit/ingestion/polling.py). For durable source revisions use the [committed feed](ingestion.md). Never start two pollers for the same partition.
+Omit `source` if the application already owns a durable ingestion workflow. Call `await engine.commit(batch, mark)` after each source transaction. For managed timing, import `PollSettings` from `projection_kit.configuration.writer` and pass `Settings(backend=backend, polling=PollSettings(interval=2.0, overlap_ms=5000, checkpoint_ms=60000))`. The interval is the minimum spacing in seconds between requests, including pages. For full snapshots use [SnapshotPoller](../src/projection_kit/ingestion/polling.py). For durable source revisions use the [committed feed](ingestion.md). Never start two pollers for the same partition.
 
 ## Close local stores
 
@@ -20,9 +20,9 @@ For direct SQLite use, both stores accept a string or a filesystem path. A conte
 
 ```python
 from pathlib import Path
-from projection_kit.engine import Engine
-from projection_kit.journal import Journal
-from projection_kit.replica import Replica
+from projection_kit.publication.engine import Engine
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
 
 with Journal(Build, Path("builds.db")) as journal, Replica(Build, Path("view.db")) as local:
     engine = Engine(journal)
@@ -32,11 +32,24 @@ with Journal(Build, Path("builds.db")) as journal, Replica(Build, Path("view.db"
 
 The [ticket example](../examples/tickets.py) shows a complete local replay. Direct callers own writer exclusivity and should close live streams before closing their journal. Existing explicit `close()` calls still work.
 
-## Upgrade and roll back a model
+## Upgrade existing storage
 
 Before upgrading, stop writes and close the workspace. Save the previous wheel, model definitions, settings and deployment revision. Use SQLite’s backup API for each journal and replica, including the committed receipt in the replica file. Copying a live database file alone can omit changes in its WAL. For hosted databases use a consistent backup of the entire partition, including history, counters and receipts. Test restoration in an isolated location.
 
-Open **copies** with the new models. Read the entire journal and every local row, compare keys and values with the old models, then exercise replay from the saved receipt. Opening a database alone does not validate every row.
+**Version 0.6.0 can reopen complete 0.5.2 schemas.** SQLite initializes empty files. For a new PostgreSQL or MySQL installation, use `await install(db)` from `projection_kit.storage.server` or the [managed writer](#configure-storage) with `initialize=True`. An incomplete journal or replica schema raises `StorageError`. The kit no longer adds missing columns or backfills older data on startup.
+
+| What you have | How to proceed |
+| --- | --- |
+| Complete 0.5.2 journal or replica | Reopen a backup copy first. Verify the stored rows and replay, then switch the application. |
+| Older or incomplete journal | Migrate a copy offline, including the history checksums, leaf fingerprints and repair metadata. If you can replay the authoritative source, you can instead build a fresh journal in a separate SQLite file, SQL database or schema. Changing only the partition does not replace shared tables. |
+| Older or incomplete workspace | Use a new private directory and let the publisher send a fresh authorized snapshot. Retain the previous files for rollback. |
+| PostgreSQL outbound bridge | [Drain pending deliveries](models-and-adapters.md#upgrade-a-postgresql-sender) with the existing sender before replacing its queue. |
+
+Check [document write receipts](workspace.md#write-a-batch) and [saved window cursors](ingestion.md#resume-a-paged-window) if your application uses those features.
+
+## Upgrade and roll back a model
+
+[Back up the stores](#upgrade-existing-storage) before changing a model. Open **copies** with the new models. Read the entire journal and every local row, compare keys and values with the old models, then exercise replay from the saved receipt. Opening a database alone does not validate every row.
 
 | Change | What to do |
 | --- | --- |
@@ -51,7 +64,7 @@ The [upgrade test](../tests/transport/test_server.py) exercises the ticket fixtu
 
 ## Configure storage
 
-[Settings and open_projection](../src/projection_kit/publication/backend.py) give the application one entry point. Select a backend in configuration. Use one long-lived instance per source partition. Only its owner should start the upstream poller.
+Pass [Settings](../src/projection_kit/configuration/writer.py) to [open_projection](../src/projection_kit/publication/backend.py). Select a backend in configuration. Use one long-lived instance per source partition. Only its owner should start the upstream poller.
 
 ```python
 import os
@@ -83,7 +96,9 @@ Example values for PROJECTION_CONFIG are shown below. Supply credentials from yo
 
 The managed writer checks the row model before creating files, waiting for a lock or initializing SQL tables. Supply a concrete Pydantic model, even for an empty projection.
 
-Run open_projection with initialize=True once to create tables before launching competing workers, then use the default False. Budget up to `snapshot_limit + 2` SQL connections per owner. One session holds the writer lease. Journal replay, inventory reads and checkpoint work share one separate connection slot. Up to `snapshot_limit` snapshots can run alongside them. Set wait=True on a standby. On writer loss, stop the old poller and streams, exit the context and reacquire a new owner. A new owner advances the epoch and resumes from the durable watermark. The service supervisor must route readers to the active instance. Do not delete a SQLite .owner file while in use.
+For a new SQL store, run `open_projection` with `initialize=True` once before launching competing workers, then use the default `False`. Budget up to `snapshot_limit + 2` SQL connections per owner. One session holds the writer lease. Journal replay, inventory reads and checkpoint work share one separate connection slot. Up to `snapshot_limit` snapshots can run alongside them. Set wait=True on a standby. On writer loss, stop the old poller and streams, exit the context and reacquire a new owner. A new owner advances the epoch and resumes from the durable watermark. The service supervisor must route readers to the active instance. Do not delete a SQLite .owner file while in use.
+
+On clean shutdown the writer retires and releases its session lock before closing the database connection. If the connection drops unexpectedly, a standby with `wait=True` waits for the database to detect the disconnect and release the lock.
 
 PostgreSQL and MySQL check the durable partition epoch and head before serving ring replay, a warm checkpoint, a shared snapshot join or an idle heartbeat. Requests queued before a check can share its result. Checks use the isolated reader slot. The heartbeat interval therefore affects idle SQL traffic and how soon a quiet stream can discover a takeover. These reads detect a replacement owner once its new epoch is committed. They cannot detect a disconnected session from unchanged partition data alone. A mismatch retires the old writer, wakes subscribers and stops further publication. A snapshot already in flight represents its pinned head.
 
@@ -113,11 +128,10 @@ Before filtering changes for a reader, replay validates the entire requested
 interval. A missing or mismatched checksum discards the interval and triggers
 the existing recovery path. Ring delivery and retention limits stay unchanged.
 
-**Upgrade** SQLite adds the nullable `checksum_v1` column on open. Run the
-existing schema installer on PostgreSQL and MySQL before starting upgraded
-writers. Older entries remain unverified until pruned. A reconnect spanning
-those entries may require a fresh authorized snapshot. Back up SQLite before
-upgrading because older writers use positional inserts into the history table.
+The current history schema includes a nullable `checksum_v1` column. If an
+older entry has no checksum, replay across it may require an authorized
+snapshot. If the column itself is missing, follow the [storage upgrade
+procedure](#upgrade-existing-storage) before starting the writer.
 
 **Trust boundary** A writer able to replace both the payload and checksum can
 rewrite history. Detecting a substituted history or a restored older database
@@ -138,7 +152,7 @@ The host owns this optional migration. Evaluate index space, write cost, JSONB c
 
 ## Extending the engine
 
-Supply a concrete Pydantic model to Journal and Replica. Source[T] defines the async fetch boundary. [Storage[T]](../src/projection_kit/storage/base.py) defines the synchronous transaction and replay boundary. An adapter can satisfy either protocol structurally without inheriting from a framework class. Keep the same model for the life of a journal and migrate stored JSON before making incompatible schema changes.
+Supply a concrete Pydantic model to Journal and Replica. [Source[T]](../src/projection_kit/contracts/sources.py) defines the async fetch boundary. [Storage[T]](../src/projection_kit/storage/base.py) defines the synchronous transaction and replay boundary. An adapter can satisfy either protocol structurally without inheriting from a framework class. Keep the same model for the life of a journal and migrate stored JSON before making incompatible schema changes.
 
 For runtime catalogs, pass the class returned by pydantic.create_model and parse incoming JSON with engine.contracts.page.model_validate_json. For a heterogeneous stream, wrap a discriminated union in one stable model. This preserves variant fields across storage and replay.
 

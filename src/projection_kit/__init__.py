@@ -1,6 +1,6 @@
 """Publish with open_projection, Page, Observation and Row. Read with a Scope.
 
-Use projection_kit.workspace for subscriptions and projection_kit.query for local views.
+Use projection_kit.workspace.client for subscriptions and projection_kit.query.models for views.
 """
 
 import logging

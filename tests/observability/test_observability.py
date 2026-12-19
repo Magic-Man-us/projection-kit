@@ -30,28 +30,28 @@ from starlette.types import ASGIApp, Message, Send
 
 from examples.tickets import Fixture, Ticket, edit
 from projection_kit import Page, Projection, Scope, Server, Settings, SQLite, open_projection
-from projection_kit.api import create_app
-from projection_kit.engine import Engine
-from projection_kit.errors import RevisionConflict, WriterUnavailable
-from projection_kit.journal import Journal
-from projection_kit.models import Resume
-from projection_kit.observability import (
-    AuditEvent,
+from projection_kit.contracts.errors import RevisionConflict, WriterUnavailable
+from projection_kit.contracts.models import Resume
+from projection_kit.contracts.wire import ErrorEnvelope, ResponseEnvelope
+from projection_kit.ingestion.polling import Poller
+from projection_kit.ingestion.registry import ProjectionRegistry
+from projection_kit.ingestion.scheduling import PollingJob
+from projection_kit.observability.context import AuditEvent, current_request, log_audit
+from projection_kit.observability.logs import (
+    ContextFilter,
     JsonFormatter,
-    Telemetry,
     configure_logging,
-    current_request,
-    telemetry,
+    failure,
 )
-from projection_kit.observability.context import log_audit
-from projection_kit.observability.logs import ContextFilter, failure
-from projection_kit.polling import Poller, PollingJob
+from projection_kit.observability.signals import Telemetry, telemetry
+from projection_kit.publication.engine import Engine
 from projection_kit.recovery.bootstrap import build_index
-from projection_kit.registry import ProjectionRegistry
-from projection_kit.replica import Replica
-from projection_kit.sql import database, install, writer
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
+from projection_kit.storage.server import database, install
+from projection_kit.storage.sql import writer
+from projection_kit.transport.api import create_app
 from projection_kit.transport.multiplex import merge
-from projection_kit.wire import ErrorEnvelope, ResponseEnvelope
 from tests.support.host import identify
 from tests.support.loopback import receive_once
 
@@ -521,7 +521,7 @@ class Monitoring(unittest.IsolatedAsyncioTestCase):
         handler = logging.StreamHandler(buf)
         formatter = logging.Formatter("host %(message)s")
         handler.setFormatter(formatter)
-        gate = logging.Filter("projection_kit.engine")
+        gate = logging.Filter("projection_kit.publication.engine")
         handler.addFilter(gate)
         handler.setLevel(logging.INFO)
         self.capture_logs(handler)
@@ -529,8 +529,8 @@ class Monitoring(unittest.IsolatedAsyncioTestCase):
         self.assertIs(handler.formatter, formatter)
         self.assertEqual(handler.filters, [gate])
         self.assertEqual(handler.level, logging.INFO)
-        logging.getLogger("projection_kit.engine").info("accepted")
-        logging.getLogger("projection_kit.sql").info("ignored")
+        logging.getLogger("projection_kit.publication.engine").info("accepted")
+        logging.getLogger("projection_kit.storage.sql").info("ignored")
         self.assertEqual(buf.getvalue(), "host accepted\n")
 
     def test_throttle_distinguishes_failures_and_reports_skips(self) -> None:
@@ -558,7 +558,7 @@ class Monitoring(unittest.IsolatedAsyncioTestCase):
         with patch.object(handler, "stream", buf):
             configure_logging()
             configure_logging()
-            logging.getLogger("projection_kit.engine").info("once")
+            logging.getLogger("projection_kit.publication.engine").info("once")
         self.assertEqual(json.loads(buf.getvalue())["message"], "once")
         self.assertEqual((root.level, root.handlers), original)
 

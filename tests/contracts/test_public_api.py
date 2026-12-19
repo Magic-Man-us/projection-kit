@@ -6,15 +6,14 @@ import re
 import textwrap
 from importlib import import_module
 from pathlib import Path
-from pkgutil import iter_modules
 from typing import get_type_hints
 
 import pytest
 from pydantic import BaseModel
 
 import projection_kit as kit
-from projection_kit import errors
-from projection_kit.workspace import ProjectionClient
+from projection_kit.contracts import errors
+from projection_kit.workspace.client import ProjectionClient
 
 pytestmark = pytest.mark.unit
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,23 +31,8 @@ PUBLIC = {
 }
 
 
-def migration_table() -> dict[str, str]:
-    reference = (ROOT / "docs/reference.md").read_text()
-    table = reference.split("### Migrating existing imports")[1].split("\n## ")[0]
-    aliases: dict[str, str] = {}
-    for module, names in re.findall(r"^\| `(projection_kit\.\w+)` \| ([^|]+)\|", table, re.M):
-        for name in re.findall(r"`(\w+)`", names):
-            aliases[name] = module
-    return aliases
-
-
 def test_import_contract() -> None:
     assert set(kit.__all__) == PUBLIC and len(kit.__all__) == len(PUBLIC)
-    aliases = migration_table()
-    for name, module in aliases.items():
-        assert not hasattr(kit, name)
-        assert getattr(import_module(module), name).__doc__, name
-    assert len(aliases) == 28 and aliases.keys().isdisjoint(PUBLIC)
     symbols = {k for k, v in vars(kit).items() if not k.startswith("_") and callable(v)}
     assert symbols == PUBLIC
     for name in symbols:
@@ -58,6 +42,7 @@ def test_import_contract() -> None:
 PROTOCOL_METHODS = {"__call__", "__enter__", "__exit__", "__aenter__", "__aexit__"}
 PUBLIC_ERRORS = {
     *errors.__all__,
+    "ProjectionError",
     "ValueError",
     "TypeError",
     "RuntimeError",
@@ -98,26 +83,27 @@ def direct_errors(target: object) -> set[str]:
 def test_help_covers_parameters() -> None:
     """Audit installed exports, including inherited methods and public protocols."""
     reference = (ROOT / "docs/reference.md").read_text()
-    table = reference.split("## Frozen import surface")[1].split("\n## ")[0]
+    table = reference.split("## Public imports")[1].split("\n## ")[0]
     exports = {
         module: set(re.findall(r"`(\w+)`", names))
-        for module, names in re.findall(r"^\| `(\w+)` \| ([^|]+)\|", table, re.M)
+        for module, names in re.findall(r"^\| `([\w.]+)` \| ([^|]+)\|", table, re.M)
     }
     targets: set[object] = set()
-    # The documented modules are the public surface. Ownership packages can
-    # also organize internal code without creating new supported imports.
-    discovered = {item.name for item in iter_modules(kit.__path__)}
-    assert discovered == exports.keys() | {
-        "configuration",
-        "contracts",
-        "merkle",
-        "publication",
-        "recovery",
-        "synchronization",
-        "transport",
+    # Check installed declarations independently of the reference. Ignore
+    # third-party objects pulled in by ordinary implementation imports.
+    package = Path(kit.__file__).parent
+    declared = {
+        path.relative_to(package).with_suffix("").as_posix().replace("/", ".")
+        for path in package.glob("*/*.py")
+        if "__all__" in path.read_text()
     }
+    assert declared == exports.keys()
+    exports[""] = PUBLIC
+    seen: set[str] = set()
     for module, supported in exports.items():
-        public = import_module(f"projection_kit.{module}")
+        public = import_module(f"projection_kit.{module}") if module else kit
+        assert seen.isdisjoint(supported), module
+        seen.update(supported)
         names = public.__all__
         assert set(names) == supported, module
         assert names and len(set(names)) == len(names)
@@ -125,6 +111,8 @@ def test_help_covers_parameters() -> None:
             obj = getattr(public, name)
             if not callable(obj) or not getattr(obj, "__module__", "").startswith("projection_kit"):
                 continue
+            if module:
+                assert obj.__module__ == public.__name__, (module, name)
             assert obj.__doc__, name
             if inspect.isclass(obj):
                 if issubclass(obj, BaseModel):
@@ -186,9 +174,9 @@ def test_help_covers_parameters() -> None:
 def test_recovery_invariants_have_help() -> None:
     from projection_kit.merkle import tree as merkle
     from projection_kit.recovery import checkpoint, index, protocol, stream
-    from projection_kit.replica import Replica
     from projection_kit.replica import index as replica_index
     from projection_kit.replica.group import ReplicaGroup, query_data
+    from projection_kit.replica.sqlite import Replica
 
     for operation in (
         query_data,

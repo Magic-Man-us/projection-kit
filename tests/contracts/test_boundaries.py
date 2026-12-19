@@ -17,17 +17,17 @@ from pydantic import BaseModel, Field, ValidationError, ValidationInfo, field_va
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from projection_kit import Observation, Row, Scope, open_projection
-from projection_kit.api import channel, create_multiplex_app
-from projection_kit.client import ReplicaGroup, destination
+from projection_kit.contracts.errors import RevisionConflict
 from projection_kit.contracts.identity import same_value
-from projection_kit.documents import DocumentRepository
-from projection_kit.errors import RevisionConflict
-from projection_kit.ingestion import Revision
-from projection_kit.models import Contract
-from projection_kit.observability import Telemetry
-from projection_kit.observability.signals import Operation
-from projection_kit.replica import Replica
-from projection_kit.workspace import ProjectionClient
+from projection_kit.contracts.models import Contract
+from projection_kit.documents.repository import DocumentRepository
+from projection_kit.ingestion.feed import Revision
+from projection_kit.observability.signals import Operation, Telemetry
+from projection_kit.replica.group import ReplicaGroup, destination
+from projection_kit.replica.sqlite import Replica
+from projection_kit.transport.api import create_multiplex_app
+from projection_kit.transport.channels import channel
+from projection_kit.workspace.client import ProjectionClient
 
 pytestmark = pytest.mark.integration
 

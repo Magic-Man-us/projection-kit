@@ -13,6 +13,8 @@ from opentelemetry import trace
 from ..contracts.errors import ProjectionError
 from .context import current_request
 
+__all__ = ["JsonFormatter", "configure_logging"]
+
 
 class ContextFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:

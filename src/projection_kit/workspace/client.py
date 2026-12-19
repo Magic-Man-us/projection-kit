@@ -37,6 +37,8 @@ with optional_dependency("client", "httpx", "httpx_sse"):
     import httpx
     from httpx_sse import aconnect_sse
 
+__all__ = ["LocalRepository", "ProjectionClient"]
+
 
 def _retryable_response(response: httpx.Response) -> bool:
     return response.status_code == 429 or response.is_server_error

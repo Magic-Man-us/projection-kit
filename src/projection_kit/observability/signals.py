@@ -13,6 +13,8 @@ from opentelemetry.context import Context
 
 from .logs import record
 
+__all__ = ["Telemetry", "telemetry"]
+
 _logger = logging.getLogger(__name__)
 
 

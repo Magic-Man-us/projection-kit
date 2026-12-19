@@ -8,10 +8,10 @@ import httpx
 
 from examples.demo import Selection, Ticket, edit
 from projection_kit import Scope
-from projection_kit.api import create_app
-from projection_kit.engine import Engine
-from projection_kit.journal import Journal
-from projection_kit.wire import ResponseEnvelope
+from projection_kit.contracts.wire import ResponseEnvelope
+from projection_kit.publication.engine import Engine
+from projection_kit.storage.journal import Journal
+from projection_kit.transport.api import create_app
 from tests.support.host import identify
 
 

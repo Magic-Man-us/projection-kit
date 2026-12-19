@@ -10,7 +10,8 @@ import uvicorn
 from examples.demo import Ticket, ticket_app
 from examples.tickets import Fixture
 from projection_kit import Settings, open_projection
-from projection_kit.observability import configure_logging, reporting
+from projection_kit.observability.logs import configure_logging
+from projection_kit.observability.reporting import reporting
 
 
 async def main() -> None:

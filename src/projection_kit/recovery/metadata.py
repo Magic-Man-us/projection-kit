@@ -46,7 +46,7 @@ def tick[T: BaseModel](raw: str | None, head: int, changes: list[Change[T]]) -> 
     if clocks and clocks.head == head:
         changed = clocks.changed
     else:
-        # Old schema, interrupted upgrade or invalid metadata. Trust no older prefix.
+        # Absent or invalid metadata cannot establish the last edit of any prefix.
         changed = {f"{i:02x}": head for i in range(MAX_PREFIXES)} if head else {}
     for change in changes:
         changed[key_prefix(change.key)] = change.seq

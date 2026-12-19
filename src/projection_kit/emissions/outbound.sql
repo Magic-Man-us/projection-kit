@@ -2,11 +2,10 @@
 CREATE TABLE IF NOT EXISTS {queue} (
     id text PRIMARY KEY,
     delivery_id bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
-    changes jsonb
+    changes jsonb,
+    available_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    retry_seconds integer NOT NULL DEFAULT 1
 );
-ALTER TABLE {queue}
-    ADD COLUMN IF NOT EXISTS available_at timestamptz NOT NULL DEFAULT statement_timestamp(),
-    ADD COLUMN IF NOT EXISTS retry_seconds integer NOT NULL DEFAULT 1;
 CREATE INDEX IF NOT EXISTS "{name}_ready" ON {queue} (available_at, delivery_id);
 
 CREATE OR REPLACE FUNCTION {function}() RETURNS trigger

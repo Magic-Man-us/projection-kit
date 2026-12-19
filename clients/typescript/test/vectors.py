@@ -6,9 +6,9 @@ from typing import Any
 from pydantic import ValidationError
 
 from examples.demo import Ticket
-from projection_kit.errors import ReplayError
-from projection_kit.replica import Replica
-from projection_kit.wire import ResponseEnvelope
+from projection_kit.contracts.errors import ReplayError
+from projection_kit.contracts.wire import ResponseEnvelope
+from projection_kit.replica.sqlite import Replica
 
 
 def event(seq: int, start: int | None, status: str | None) -> dict[str, Any]:

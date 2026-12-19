@@ -13,6 +13,8 @@ from ..storage.sqlite import database_operation
 from .compiler import _compile_view, index_plan
 from .models import View
 
+__all__ = ["configure_indexes", "explain", "read"]
+
 
 def configure_indexes[T: BaseModel](
     replica: Replica[T], catalog: Catalog, indexes: IndexPaths

@@ -16,15 +16,16 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, ConfigDict, Field
 
 from projection_kit import Observation, Projection, Row, Scope, open_projection
-from projection_kit.catalog import Catalog
-from projection_kit.query import Predicate, View
+from projection_kit.contracts.catalog import Catalog
+from projection_kit.query.models import Predicate, View
 
 if TYPE_CHECKING:
     import httpx
     from fastapi import FastAPI
     from starlette.types import ASGIApp
 
-    from projection_kit.workspace import LocalRepository, WorkspaceIdentity
+    from projection_kit.workspace.client import LocalRepository
+    from projection_kit.workspace.subscriptions import WorkspaceIdentity
 
 
 class Selection(BaseModel):
@@ -52,7 +53,8 @@ def ticket_app(engine: Projection[Ticket], token: bytes, signing_key: bytes) -> 
     from fastapi import Request
     from fastapi.security import HTTPBearer
 
-    from projection_kit.api import channel, create_multiplex_app
+    from projection_kit.transport.api import create_multiplex_app
+    from projection_kit.transport.channels import channel
 
     if not token:
         raise ValueError("a demo token is required")
@@ -89,7 +91,7 @@ async def tickets(
     http_factory: Callable[[], "httpx.AsyncClient"],
 ) -> AsyncIterator["LocalRepository[Ticket]"]:
     """Enter once per workspace. Callers share the repository until shutdown."""
-    from projection_kit.workspace import ProjectionClient
+    from projection_kit.workspace.client import ProjectionClient
 
     # Reuse the URL (including port), directory, identity, model and selection
     # on restart. Changing the endpoint selects another SQLite file.
@@ -115,7 +117,7 @@ def local_tickets(
 
     import httpx
 
-    from projection_kit.workspace import WorkspaceIdentity
+    from projection_kit.workspace.subscriptions import WorkspaceIdentity
 
     def make_http() -> httpx.AsyncClient:
         return httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"}, trust_env=False)

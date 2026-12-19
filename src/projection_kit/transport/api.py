@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Annotated, cast
 if TYPE_CHECKING:
     from typing_extensions import TypeForm
 
-from pydantic import BaseModel, TypeAdapter, WrapValidator
+from pydantic import BaseModel, PlainValidator, TypeAdapter
 
 from ..configuration.timing import DEFAULT_STREAM, StreamSettings
 from ..contracts.catalog import Catalog
@@ -20,15 +20,13 @@ from ..contracts.wire import (
     ErrorEnvelope,
     MultiRequest,
     ProjectedError,
-    ProjectedResponse,
     RequestEnvelope,
-    ResponseEnvelope,
     Selection,
     request_model,
 )
-from ..observability import AuditSink, Telemetry, telemetry
-from ..observability.context import log_audit, request_context
+from ..observability.context import AuditSink, log_audit, request_context
 from ..observability.middleware import Exchange, ObservabilityMiddleware
+from ..observability.signals import Telemetry, telemetry
 from ..publication.live import Projection
 from ..recovery.protocol import Answer
 from ..recovery.stream import Pending, Session
@@ -39,7 +37,6 @@ from .channels import (
     Channel,
     Delivery,
     bind_channel,
-    channel,
     channel_error,
     handle_failure,
     stream_events,
@@ -53,19 +50,7 @@ with optional_dependency("http", "fastapi", "starlette"):
     from starlette.types import Message as ASGIMessage
     from starlette.types import Send
 
-__all__ = [
-    "Authorize",
-    "Channel",
-    "ErrorEnvelope",
-    "Identify",
-    "ProjectedError",
-    "ProjectedResponse",
-    "RequestEnvelope",
-    "ResponseEnvelope",
-    "channel",
-    "create_app",
-    "create_multiplex_app",
-]
+__all__ = ["Identify", "create_app", "create_multiplex_app"]
 
 
 class _Events(StreamingResponse):
@@ -117,8 +102,7 @@ def create_app[Q: BaseModel, T: BaseModel](
     share_payloads: bool = False,
     identify: Identify,
     signing_key: bytes,
-    heartbeat: float | None = None,
-    timing: StreamSettings | None = None,
+    timing: StreamSettings = DEFAULT_STREAM,
     audit_sink: AuditSink | None = log_audit,
     signals: Telemetry | None = None,
 ) -> FastAPI:
@@ -139,8 +123,7 @@ def create_app[Q: BaseModel, T: BaseModel](
             fastapi and declare async def identify(request: Request) -> str | None.
             Without the annotation FastAPI expects a query parameter named request.
         signing_key: Stable secret of at least 32 bytes for resume receipts.
-        heartbeat: Idle heartbeat in seconds (default 15, maximum 300).
-        timing: Shared heartbeat and reconnect policy. Omit heartbeat when using timing.
+        timing: StreamSettings for heartbeat, send timeout and retry delays in seconds.
         audit_sink: Synchronous callback for audit events. Defaults to INFO on
             projection_kit.audit. Pass None to skip audits while keeping diagnostics and metrics.
         signals: Host telemetry, defaulting to the active configuration.
@@ -151,9 +134,8 @@ def create_app[Q: BaseModel, T: BaseModel](
         streaming return JSON. Handle error events even after HTTP 200.
 
     Raises:
-        TypeError: The query model or payload sharing flag has the wrong type.
-        ValueError: The catalog is incompatible, the key has fewer than 32 bytes,
-            heartbeat is invalid, or both timing and heartbeat are set.
+        TypeError: The query model, payload sharing flag or timing policy has the wrong type.
+        ValueError: The catalog is incompatible or the key has fewer than 32 bytes.
     """
     return _app(
         [
@@ -163,7 +145,6 @@ def create_app[Q: BaseModel, T: BaseModel](
         ],
         identify,
         signing_key,
-        heartbeat,
         timing,
         audit_sink,
         signals,
@@ -175,8 +156,7 @@ def create_multiplex_app(
     *,
     identify: Identify,
     signing_key: bytes,
-    heartbeat: float | None = None,
-    timing: StreamSettings | None = None,
+    timing: StreamSettings = DEFAULT_STREAM,
     audit_sink: AuditSink | None = log_audit,
     signals: Telemetry | None = None,
 ) -> FastAPI:
@@ -191,8 +171,7 @@ def create_multiplex_app(
             fastapi and declare async def identify(request: Request) -> str | None.
             Without the annotation FastAPI expects a query parameter named request.
         signing_key: Stable secret of at least 32 bytes for resume receipts.
-        heartbeat: Idle heartbeat in seconds (default 15, maximum 300).
-        timing: Shared heartbeat and reconnect policy. Omit heartbeat when using timing.
+        timing: StreamSettings for heartbeat, send timeout and retry delays in seconds.
         audit_sink: Synchronous callback for audit events. Defaults to INFO on
             projection_kit.audit. Pass None to skip audits while keeping diagnostics and metrics.
         signals: Host telemetry, defaulting to the active configuration.
@@ -203,12 +182,12 @@ def create_multiplex_app(
         streaming return JSON. Handle error events even after HTTP 200.
 
     Raises:
-        ValueError: Channels are empty or names repeat, the key has fewer than
-            32 bytes, heartbeat is invalid, or both timing and heartbeat are set.
+        TypeError: The timing policy is not a StreamSettings instance.
+        ValueError: Channels are empty, names repeat or the key has fewer than 32 bytes.
     """
     if not channels or len({c.name for c in channels}) != len(channels):
         raise ValueError("expected distinct channels")
-    return _app(channels, identify, signing_key, heartbeat, timing, audit_sink, signals)
+    return _app(channels, identify, signing_key, timing, audit_sink, signals)
 
 
 def json_body(contract: "TypeForm[object]") -> object:
@@ -219,22 +198,19 @@ def json_body(contract: "TypeForm[object]") -> object:
     """
     adapter: TypeAdapter[object] = TypeAdapter(contract)
 
-    def validate(value: object, _handler: object) -> object:
+    def validate(value: object) -> object:
         if not isinstance(value, dict):
             raise ValueError("expected a JSON request object")
         return adapter.validate_json(json.dumps(value, allow_nan=False))
 
-    # Wrap the concrete type to preserve nested OpenAPI discriminators on Pydantic 2.10.
-    # The adapter above runs the contract once, so do not invoke the Python handler.
-    return Annotated[contract, WrapValidator(validate)]
+    return Annotated[contract, PlainValidator(validate, json_schema_input_type=contract)]
 
 
 def _app(
     channels: Sequence[Channel],
     identify: Identify,
     signing_key: bytes,
-    heartbeat: float | None,
-    timing: StreamSettings | None,
+    timing: StreamSettings,
     audit_sink: AuditSink | None,
     signals: Telemetry | None,
 ) -> FastAPI:
@@ -244,11 +220,8 @@ def _app(
     authenticated principal before it can resume a waiting stream."""
     if len(signing_key) < 32:
         raise ValueError("supply at least 32 random signing bytes")
-    if heartbeat is not None:
-        if timing is not None:
-            raise ValueError("pass either timing or heartbeat")
-        timing = StreamSettings(heartbeat=heartbeat)
-    stream = timing or DEFAULT_STREAM
+    if not isinstance(timing, StreamSettings):
+        raise TypeError("timing must be a StreamSettings instance")
     app = FastAPI(title="Projection Kit")
     app.add_middleware(
         ObservabilityMiddleware,
@@ -316,7 +289,7 @@ def _app(
                 resume,
                 principal,
                 key,
-                stream,
+                timing,
                 body.live,
                 isinstance(body, MultiRequest) and body.retry_channels and body.live,
                 exchange,
@@ -354,7 +327,7 @@ def _app(
                     yield frame
                     del frame
 
-        return _Events(events(), exchange, stream.send_timeout)
+        return _Events(events(), exchange, timing.send_timeout)
 
     # FastAPI inspects the concrete runtime annotation when registering the route.
     sync.__annotations__["body"] = json_body(cast("TypeForm[object]", request_type | Answer))

@@ -8,13 +8,13 @@ import pytest
 from pydantic import BaseModel, ConfigDict, Field
 
 from projection_kit import Observation, Row, Scope
+from projection_kit.contracts.errors import RevisionConflict
 from projection_kit.contracts.identity import identity_data
-from projection_kit.engine import Engine
-from projection_kit.errors import RevisionConflict
-from projection_kit.journal import Journal
-from projection_kit.models import Snapshot
-from projection_kit.polling import SnapshotPoller
-from projection_kit.replica import Replica
+from projection_kit.contracts.models import Snapshot
+from projection_kit.ingestion.polling import SnapshotPoller
+from projection_kit.publication.engine import Engine
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
 from tests.support.merkle_reference import stored_root
 
 pytestmark = pytest.mark.unit
@@ -166,7 +166,7 @@ def test_nested_dataclass_cannot_hide_serialization_loss() -> None:
     from dataclasses import dataclass, field
     from typing import Annotated
 
-    from projection_kit.models import Contracts
+    from projection_kit.contracts.models import Contracts
     from projection_kit.replica.group import query_data
 
     @dataclass
@@ -191,7 +191,7 @@ def test_repeated_hour_in_unordered_values(fold: int) -> None:
     from zoneinfo import ZoneInfo
 
     from projection_kit.contracts.identity import same_value
-    from projection_kit.models import Contracts
+    from projection_kit.contracts.models import Contracts
 
     @dataclass(frozen=True)
     class Meeting:

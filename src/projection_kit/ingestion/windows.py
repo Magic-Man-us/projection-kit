@@ -8,8 +8,7 @@ from typing import Protocol, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from ..configuration.defaults import positive_int
-from ..configuration.writer import PollSettings
+from ..configuration.writer import DEFAULT_POLLING, PollSettings
 from .polling import _check_cursor
 from .scheduling import _Paced
 
@@ -37,7 +36,8 @@ class Progress(BaseModel):
     Args:
         phase: Backfill, catch-up or live polling.
         watermark: Last complete cutoff or initial backfill cutoff.
-        since: Frozen lower bound for a continued update window.
+        since: Required lower bound for a continued catch-up or live window.
+            Omit for backfill and between windows.
         until: Upper bound paired with the cursor.
         cursor: Opaque continuation, absent between windows.
     """
@@ -66,14 +66,16 @@ class Progress(BaseModel):
         """
         if (self.cursor is None) != (self.until is None):
             raise ValueError("cursor and upper bound must be stored together")
-        if self.since is not None and (
-            self.cursor is None or self.phase == Phase.BACKFILL or self.since > self.watermark
-        ):
-            raise ValueError("invalid continuation lower bound")
-        if self.until is not None:
-            if self.phase == Phase.BACKFILL and self.until != self.watermark:
-                raise ValueError("backfill cutoff changed")
-            if self.phase != Phase.BACKFILL and self.until <= self.watermark:
+        if self.until is None:
+            if self.since is not None:
+                raise ValueError("since requires an active continuation")
+        elif self.phase == Phase.BACKFILL:
+            if self.since is not None or self.until != self.watermark:
+                raise ValueError("backfill requires only the original cutoff")
+        else:
+            if self.since is None or self.since > self.watermark:
+                raise ValueError("update continuation requires since at or before the watermark")
+            if self.until <= self.watermark:
                 raise ValueError("non-advancing scan window")
         return self
 
@@ -154,17 +156,9 @@ class WindowPoller[T](_Paced[None]):
     Args:
         source: Host adapter owning fetch, persistence and membership checks.
         progress: Last committed scan progress.
-        settings: Shared request, window, overlap and checkpoint policy. Backfill
-            and continuation pages use request spacing alone.
-        interval: Minimum seconds per page when not using settings.
-        overlap_seconds: Live overlap in whole seconds when not using settings.
-        checkpoint_seconds: Routine live save cadence without settings. Zero saves every page.
-        reconcile_seconds: Minimum delay in seconds before another membership sweep.
-
-    Raises:
-        ValueError: Settings were mixed with individual pacing options,
-            reconciliation was configured twice, or a duration is invalid.
-            Use positive intervals and nonnegative whole overlap and checkpoint seconds.
+        settings: Request spacing, scan schedule, overlap, checkpoint and sweep policy.
+            By default, sweep membership daily. Backfill and continuation pages use
+            request spacing alone.
     """
 
     def __init__(
@@ -172,44 +166,16 @@ class WindowPoller[T](_Paced[None]):
         source: WindowSource[T],
         progress: Progress,
         *,
-        settings: PollSettings | None = None,
-        interval: float | None = None,
-        overlap_seconds: int | None = None,
-        checkpoint_seconds: int | None = None,
-        reconcile_seconds: int | None = None,
+        settings: PollSettings = DEFAULT_POLLING,
     ) -> None:
-        if settings is not None and (
-            interval is not None or overlap_seconds is not None or checkpoint_seconds is not None
-        ):
-            raise ValueError("pass settings or individual polling options, not both")
-        if overlap_seconds is not None and (
-            type(overlap_seconds) is not int or overlap_seconds < 0
-        ):
-            raise ValueError("overlap_seconds must be a nonnegative integer")
-        policy = settings or PollSettings()
-        super().__init__(policy.interval if interval is None else interval, policy.scan_interval)
-        if reconcile_seconds is None:
-            reconcile_seconds = policy.reconcile_seconds or 86400
-        elif policy.reconcile_seconds is not None:
-            raise ValueError("configure reconcile_seconds only once")
-        positive_int("reconcile_seconds", reconcile_seconds)
-        if checkpoint_seconds is not None and (
-            type(checkpoint_seconds) is not int or checkpoint_seconds < 0
-        ):
-            raise ValueError("checkpoint_seconds must be a nonnegative integer")
-        self.checkpoint_seconds = (
-            policy.checkpoint_ms / 1000 if checkpoint_seconds is None else checkpoint_seconds
-        )
+        super().__init__(settings.interval, settings.scan_interval)
         self.source = source
         self.progress = progress
-        self.overlap = (
-            timedelta(milliseconds=policy.overlap_ms)
-            if overlap_seconds is None
-            else timedelta(seconds=overlap_seconds)
-        )
-        self._interval = reconcile_seconds
+        self.overlap = timedelta(milliseconds=settings.overlap_ms)
+        self.checkpoint_seconds = settings.checkpoint_ms / 1000
+        self._reconcile_seconds = settings.reconcile_seconds or 86_400
         self._saved = time.monotonic()
-        self.next_sweep = self._saved + reconcile_seconds
+        self.next_sweep = self._saved + self._reconcile_seconds
         self._seen = {progress.cursor} if progress.cursor else set()
         self._missing: set[str] | None = None
         self._verifying = False
@@ -243,10 +209,9 @@ class WindowPoller[T](_Paced[None]):
             until = datetime.now(UTC)
             if until <= p.watermark:
                 return
-        # Older checkpoints did not record the lower bound. Use the configured
-        # overlap for those and freeze it on the next continuation.
+        # Apply the current overlap only when opening a new update window.
         since = p.since
-        if not boot and since is None:
+        if not boot and p.cursor is None:
             try:
                 since = p.watermark - self.overlap
             except OverflowError:
@@ -314,7 +279,7 @@ class WindowPoller[T](_Paced[None]):
             self._missing = None
             self._verifying = False
             self._sweep.clear()
-            self.next_sweep = time.monotonic() + self._interval
+            self.next_sweep = time.monotonic() + self._reconcile_seconds
 
     async def scan(self) -> None:
         """Read one paced page and advance any due membership sweep in the live phase.

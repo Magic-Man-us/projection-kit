@@ -80,27 +80,39 @@ class Outbox[T: BaseModel]:
                 first registration only. Reinstallation preserves pending deliveries.
 
         Raises:
-            ValueError: Another contract owns the destination. Use a fresh destination.
-            SQLAlchemyError: The source schema drifted or installation failed. Roll back.
+            ValueError: The queue lacks a matching contract and explicit projection.
+            SQLAlchemyError: The source or outbox schema is incomplete, or installation
+                failed. Roll back and migrate existing data before retrying.
         """
         # One durable binding prevents two independently deployed senders from
         # replacing each other's selections, even when the queue is empty.
         await conn.exec_driver_sql(f"""
             CREATE TABLE IF NOT EXISTS {self._targets} (
-                name text PRIMARY KEY, contract text[] NOT NULL
+                name text PRIMARY KEY,
+                contract text[] NOT NULL,
+                wire_projection text NOT NULL,
+                last_ack bigint
             )
         """)
-        await conn.exec_driver_sql(
-            f"ALTER TABLE {self._targets} ADD COLUMN IF NOT EXISTS last_ack bigint, ADD COLUMN IF NOT EXISTS wire_projection text"
-        )
+        # Never adopt an existing queue or reset a registered delivery sequence.
         registered = await conn.scalar(
             text(f"""
-            INSERT INTO {self._targets} (name, contract, wire_projection) VALUES (:name, :contract, :view)
+            INSERT INTO {self._targets} (name, contract, wire_projection)
+            SELECT :name, :contract, :view WHERE pg_catalog.to_regclass(:queue) IS NULL
             ON CONFLICT (name) DO NOTHING RETURNING name
         """),
-            {"name": self._name, "contract": self._contract, "view": self._projection},
+            {
+                "name": self._name,
+                "contract": self._contract,
+                "view": self._projection,
+                "queue": self._queue,
+            },
         )
         await self._check_contract(conn)
+        if registered is None:
+            await conn.exec_driver_sql(
+                f"SELECT id, delivery_id, changes, available_at, retry_seconds FROM {self._queue} LIMIT 0"
+            )
         columns = [f'"{name}"' for name in self._contract[2:]]
         await conn.exec_driver_sql(
             f"SELECT {self._key}, {', '.join(columns)} FROM {self._source} LIMIT 0"
@@ -134,20 +146,18 @@ class Outbox[T: BaseModel]:
             )
 
     async def _check_contract(self, conn: AsyncConnection) -> None:
-        """Check the complete selection before interpreting a possibly sparse patch."""
+        """Require the selected fields, projection and acknowledgement column before delivery."""
         registered = (
             await conn.execute(
                 text(
-                    f"SELECT contract, coalesce(wire_projection,contract[1]) FROM {self._targets} WHERE name=:name"
+                    f"SELECT contract, wire_projection, last_ack FROM {self._targets} WHERE name=:name"
                 ),
                 {"name": self._name},
             )
         ).first()
-        if (
-            registered is None
-            or registered[0] != self._contract
-            or registered[1] != self._projection
-        ):
+        if registered is None:
+            raise ValueError("missing outbox contract for this queue")
+        if registered[0] != self._contract or registered[1] != self._projection:
             raise ValueError(
                 "destination contract differs from the installed selection or projection"
             )

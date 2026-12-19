@@ -1,6 +1,5 @@
 """SQLite reference journal. One exclusive engine owner per file."""
 
-import sqlite3
 from collections.abc import Iterable
 from itertools import batched
 from os import PathLike
@@ -9,14 +8,34 @@ from uuid import uuid4
 from pydantic import BaseModel
 
 from ..configuration import defaults
+from ..contracts.errors import StorageError
 from ..contracts.models import Change, Contracts, Observation, Row
 from ..merkle.tree import key_prefix
 from ..publication.batch import check_watermark, group_revisions, plan
 from ..recovery.metadata import MAX_VIEWS, tick
 from ..synchronization.history import history_record
-from .sqlite import SQLiteStore, database_operation, install_leaf
+from .sqlite import SQLiteStore, database_operation
 
 __all__ = ["Journal"]
+
+_TABLES = {
+    "state": {
+        "id": "INTEGER PRIMARY KEY CHECK(id=1)",
+        "generation": "TEXT",
+        "head": "INTEGER",
+        "mark": "INTEGER",
+        "repair_v1": "TEXT",
+    },
+    "current": {
+        "key": "TEXT PRIMARY KEY",
+        "revision": "INTEGER",
+        "payload": "TEXT",
+        "leaf_v1": "BLOB",
+        "prefix_v1": "TEXT",
+    },
+    "repair_views": {"id": "TEXT PRIMARY KEY", "seq": "INTEGER", "manifest": "TEXT"},
+    "history": {"seq": "INTEGER PRIMARY KEY", "payload": "TEXT", "checksum_v1": "BLOB"},
+}
 
 
 class Journal[T: BaseModel](SQLiteStore):
@@ -32,7 +51,7 @@ class Journal[T: BaseModel](SQLiteStore):
     Raises:
         TypeError: The row model is not a concrete Pydantic class.
         ValueError: Retention is not a positive integer.
-        StorageError: SQLite could not open or initialize the journal.
+        StorageError: SQLite could not open the journal or its schema is unsupported.
     """
 
     @database_operation("open journal")
@@ -42,48 +61,23 @@ class Journal[T: BaseModel](SQLiteStore):
         path: str | PathLike[str] = ":memory:",
         retention: int = defaults.RETENTION,
     ):
-        """Open SQLite and prepare schema upgrades before exposing journal state."""
+        """Validate the journal before exposing its generation and committed state."""
         defaults.positive_int("retention", retention)
         self.retention = retention
         self.model = model
         self._contracts = Contracts(model)
-        self.db = sqlite3.connect(path)
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.executescript("""
-            CREATE TABLE IF NOT EXISTS state (
-                id INTEGER PRIMARY KEY CHECK(id=1), generation TEXT, head INTEGER, mark INTEGER);
-            CREATE TABLE IF NOT EXISTS current (
-                key TEXT PRIMARY KEY, revision INTEGER, payload TEXT, leaf_v1 BLOB);
-            CREATE TABLE IF NOT EXISTS repair_views (id TEXT PRIMARY KEY, seq INTEGER, manifest TEXT);
-            CREATE TABLE IF NOT EXISTS history (seq INTEGER PRIMARY KEY, payload TEXT, checksum_v1 BLOB);
-        """)
-        install_leaf(self.db, "current")
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
-            if not self.db.execute(
-                "SELECT 1 FROM pragma_table_info('history') WHERE name='checksum_v1'"
-            ).fetchone():
-                self.db.execute("ALTER TABLE history ADD COLUMN checksum_v1 BLOB")
-            if not self.db.execute(
-                "SELECT 1 FROM pragma_table_info('state') WHERE name='repair_v1'"
-            ).fetchone():
-                self.db.execute("ALTER TABLE state ADD COLUMN repair_v1 TEXT")
-            if not self.db.execute(
-                "SELECT 1 FROM pragma_table_info('current') WHERE name='prefix_v1'"
-            ).fetchone():
-                self.db.execute("ALTER TABLE current ADD COLUMN prefix_v1 TEXT")
-                self.db.create_function("pk_prefix", 1, key_prefix)
+        with self._initialize(path, _TABLES, wal=True) as fresh:
+            if fresh:
                 self.db.execute(
-                    "UPDATE current SET prefix_v1=pk_prefix(key) WHERE payload IS NOT NULL"
+                    "INSERT INTO state(id,generation,head,mark) VALUES(1,?,0,0)", (uuid4().hex,)
                 )
+            row = self.db.execute("SELECT generation FROM state WHERE id=1").fetchone()
+            if row is None or not row[0]:
+                raise StorageError("Missing journal generation. Restore from a verified backup.")
+            self.generation: str = row[0]
             self.db.execute(
                 "CREATE INDEX IF NOT EXISTS repair_paths ON current(prefix_v1) WHERE payload IS NOT NULL"
             )
-            self.db.execute(
-                "INSERT OR IGNORE INTO state(id,generation,head,mark) VALUES(1,?,0,0)",
-                (uuid4().hex,),
-            )
-        self.generation: str = self.db.execute("SELECT generation FROM state").fetchone()[0]
 
     @property
     @database_operation("read head of journal")

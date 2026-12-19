@@ -10,12 +10,13 @@ from typing import Literal
 
 from pydantic import BaseModel, JsonValue, field_validator
 
-from ..configuration.writer import PollSettings
 from ..contracts.catalog import Catalog, IndexPaths
 from ..contracts.identity import identity_hash
 from ..contracts.models import Contract, Key
 from ..query.compiler import index_plan
 from ..replica.group import Destination
+
+__all__ = ["WorkspaceIdentity"]
 
 type Status = Literal["connecting", "ready", "offline", "denied", "failed", "closed"]
 TERMINAL = frozenset({"closed", "failed", "denied"})
@@ -57,28 +58,6 @@ class WorkspaceIdentity(Contract):
         return value
 
 
-# The model module is part of the existing on-disk key. Keep the original names
-# for kit-defined payloads without importing optional packages or rewriting types.
-_MODEL_MODULES = {
-    "projection_kit.configuration.environment": "projection_kit.environment",
-    "projection_kit.configuration.plans": "projection_kit.plans",
-    "projection_kit.configuration.timing": "projection_kit.timing",
-    "projection_kit.configuration.writer": "projection_kit.backend",
-    "projection_kit.contracts.catalog": "projection_kit.catalog",
-    "projection_kit.contracts.models": "projection_kit.models",
-    "projection_kit.contracts.wire": "projection_kit.wire",
-    "projection_kit.documents.models": "projection_kit.documents",
-    "projection_kit.emissions.delivery": "projection_kit.emissions",
-    "projection_kit.emissions.events": "projection_kit.emissions",
-    "projection_kit.ingestion.feed": "projection_kit.ingestion",
-    "projection_kit.ingestion.windows": "projection_kit.windows",
-    "projection_kit.publication.snapshots": "projection_kit.engine",
-    "projection_kit.query.models": "projection_kit.query",
-    "projection_kit.transport.write_api": "projection_kit.write_api",
-    "projection_kit.workspace.subscriptions": "projection_kit.workspace",
-}
-
-
 def replica_path(
     directory: Path,
     url: str,
@@ -88,10 +67,10 @@ def replica_path(
     selection: JsonValue,
 ) -> str:
     """Reopen the same file for the same scope, row model and frozen selection."""
-    module = _MODEL_MODULES.get(model.__module__, model.__module__)
-    if model is PollSettings:
-        module = "projection_kit.polling"
-    key = json.dumps([url, identity, name, module, model.__qualname__, selection], sort_keys=True)
+    key = json.dumps(
+        [url, identity, name, model.__module__, model.__qualname__, selection],
+        sort_keys=True,
+    )
     return str(directory / (identity_hash(key) + ".sqlite3"))
 
 

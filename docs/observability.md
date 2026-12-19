@@ -29,7 +29,7 @@ The optional `telemetry` extra requires OpenTelemetry SDK and OTLP HTTP exporter
 
 ```python
 import asyncio
-from projection_kit.observability import reporting
+from projection_kit.observability.reporting import reporting
 
 with reporting():
     asyncio.run(main())
@@ -49,7 +49,7 @@ For a credential-free local preview, run the in-memory fixture. The console rece
 ```sh
 uv run --locked --extra telemetry python -c 'import asyncio
 from examples.tickets import main
-from projection_kit.observability import reporting
+from projection_kit.observability.reporting import reporting
 with reporting("console"):
     asyncio.run(main())'
 ```
@@ -71,7 +71,7 @@ An exception raised while reading span context, adding attributes, setting statu
 
 ```python
 from pydantic import BaseModel, Field
-from projection_kit.observability import Telemetry
+from projection_kit.observability.signals import Telemetry
 
 
 class Selection(BaseModel):
@@ -133,14 +133,14 @@ logging.getLogger("projection_kit.audit").setLevel(logging.INFO)
 For a standalone process, opt into JSON on stderr once at the entry point.
 
 ```python
-from projection_kit.observability import configure_logging
+from projection_kit.observability.logs import configure_logging
 
 configure_logging()
 ```
 
 For a dedicated destination call `configure_logging(handler=my_handler, level=logging.WARNING)`. Both forms set the package logger's level, stop propagation to its parent and register each distinct handler once. Root and Uvicorn settings stay unchanged. Configure one destination unless you intend to fan out.
 
-**Compatibility change.** Supplied handlers retain their formatter, filters and level, including an unset formatter. If you relied on automatic JSON formatting, explicitly call `my_handler.setFormatter(JsonFormatter())` using `projection_kit.observability.JsonFormatter`. For request and trace enrichment on a dedicated handler, attach `ContextFilter()` from `projection_kit.observability.logs` before queueing. Applications own slow I/O, rotation, retention and closing their handlers.
+**Compatibility change.** Supplied handlers retain their formatter, filters and level, including an unset formatter. If you relied on automatic JSON formatting, explicitly call `my_handler.setFormatter(JsonFormatter())` using `projection_kit.observability.logs.JsonFormatter`. For request and trace enrichment on a dedicated handler, attach `ContextFilter()` from `projection_kit.observability.logs` before queueing. Applications own slow I/O, rotation, retention and closing their handlers.
 
 With the built-in JSON destination, search by `event` and `projection_context.request_id`. Match the latter to the response's `X-Request-ID`. Active OpenTelemetry spans also supply `trace_id` and `span_id`. Operational diagnostics exclude actor and tenant identifiers. Enabled audits have their own lifecycle. For example, this is an illustrative subset of a retry record.
 
@@ -175,7 +175,7 @@ Both `create_app` and `create_multiplex_app` accept `audit_sink=None` to skip au
 
 ```python
 import logging
-from projection_kit.observability import AuditEvent
+from projection_kit.observability.context import AuditEvent
 
 audit = logging.getLogger("my_service.audit")
 

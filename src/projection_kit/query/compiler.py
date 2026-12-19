@@ -8,6 +8,8 @@ from ..contracts.catalog import Catalog, FilterField, IndexPaths, index_spec
 from ..contracts.identity import validate_numbers
 from .models import Group, PagePosition, Predicate, Scalar, View
 
+__all__ = ["compile_view"]
+
 _COMPARISONS = {"eq": "=", "ne": "!=", "lt": "<", "lte": "<=", "gt": ">", "gte": ">="}
 _JSON_TYPES = {
     "string": "('text')",
@@ -35,7 +37,7 @@ def index_plan(catalog: Catalog, indexes: IndexPaths) -> dict[str, str]:
     desired = {}
     for index in indexes:
         spec = index_spec(index)
-        # A colon cannot occur in a catalog path. Keep legacy single-field names intact.
+        # A colon separates fields unambiguously because catalog paths exclude it.
         name = ":".join(spec.fields)
         columns = ", ".join(_column(fields, key) for key in spec.fields)
         if spec.direction == "desc":

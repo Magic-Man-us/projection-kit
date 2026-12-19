@@ -8,6 +8,8 @@ from ..contracts.catalog import Operator
 from ..contracts.identity import MAX_POSITION, validate_numbers
 from ..contracts.models import Contract, Key, Row
 
+__all__ = ["Group", "PagePosition", "Predicate", "View"]
+
 type Scalar = str | bool | int | FiniteFloat
 
 

@@ -15,23 +15,23 @@ from ..recovery.protocol import Tree, branch_root
 
 
 def install(db: sqlite3.Connection) -> None:
-    """Install idempotent range tracking. Older rows remain unindexed until rewritten."""
-    if not db.execute("SELECT 1 FROM pragma_table_info('items') WHERE name='prefix'").fetchone():
-        db.execute("ALTER TABLE items ADD COLUMN prefix TEXT")
-    db.executescript("""
-        CREATE INDEX IF NOT EXISTS repair_range ON items(prefix);
-        CREATE TABLE IF NOT EXISTS repair_branches(prefix TEXT PRIMARY KEY, digest TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS repair_dirty(prefix TEXT PRIMARY KEY);
+    """Install range tracking within the replica's schema transaction."""
+    db.execute("CREATE INDEX IF NOT EXISTS repair_range ON items(prefix)")
+    db.execute("""
         CREATE TRIGGER IF NOT EXISTS repair_add AFTER INSERT ON items BEGIN
             INSERT INTO repair_dirty VALUES(coalesce(NEW.prefix,'')) ON CONFLICT DO NOTHING;
-        END;
+        END
+    """)
+    db.execute("""
         CREATE TRIGGER IF NOT EXISTS repair_drop AFTER DELETE ON items BEGIN
             INSERT INTO repair_dirty VALUES(coalesce(OLD.prefix,'')) ON CONFLICT DO NOTHING;
-        END;
+        END
+    """)
+    db.execute("""
         CREATE TRIGGER IF NOT EXISTS repair_edit AFTER UPDATE ON items BEGIN
             INSERT INTO repair_dirty VALUES(coalesce(OLD.prefix,'')) ON CONFLICT DO NOTHING;
             INSERT INTO repair_dirty VALUES(coalesce(NEW.prefix,'')) ON CONFLICT DO NOTHING;
-        END;
+        END
     """)
 
 
@@ -80,12 +80,9 @@ def inventory(
     root = branches.pop("", None)
     dirty = {p for (p,) in db.execute("SELECT prefix FROM repair_dirty")}
     telemetry().count("repair_work", len(dirty), kind="dirty_buckets")
-    if (
-        not root
-        or "" in dirty
-        or db.execute("SELECT 1 FROM items WHERE prefix IS NULL LIMIT 1").fetchone()
-        or branch_root(branches) != root
-    ):
+    if db.execute("SELECT 1 FROM items WHERE prefix IS NULL LIMIT 1").fetchone():
+        raise ValueError("missing repair prefix")
+    if not root or "" in dirty or branch_root(branches) != root:
         return Tree.build(read(None, 0))
     if expected is not None:
         dirty.update(

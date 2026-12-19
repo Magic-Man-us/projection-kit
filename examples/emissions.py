@@ -5,9 +5,10 @@ import asyncio
 from pydantic import BaseModel
 
 from projection_kit import Observation, Scope, open_projection
-from projection_kit.adapters import ModelAdapter
-from projection_kit.destinations import deliver
-from projection_kit.emissions import Emission, EmissionDestination
+from projection_kit.contracts.adapters import ModelAdapter
+from projection_kit.destinations.delivery import deliver
+from projection_kit.emissions.delivery import EmissionDestination
+from projection_kit.emissions.events import Emission
 
 
 class Build(BaseModel):

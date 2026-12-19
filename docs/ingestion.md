@@ -27,6 +27,18 @@ flowchart TD
     style G fill:#12294c,color:#fff,stroke:#93c5fd
 ```
 
+## Resume a paged window
+
+For a timestamp source that saves page cursors, use `WindowPoller` and `Progress` from `projection_kit.ingestion.windows`. Save each supplied progress record in the same transaction as its rows. If `persist` receives `None` for progress, keep the previous checkpoint. Use [PollSettings](configuration.md#reuse-one-polling-policy) to set the overlap for new windows.
+
+| Saved state | Required bounds |
+| --- | --- |
+| Backfill page with a cursor | Save the original cutoff as both `watermark` and `until`. Omit `since`. |
+| Catch-up or live page with a cursor | Save the original `since` and `until` alongside the cursor. The bounds must satisfy `since <= watermark < until`. |
+| Between windows | Keep the phase and completed watermark. Omit `cursor`, `since` and `until`. |
+
+Version 0.6.0 rejects a continued update window with a missing `since`. If an earlier checkpoint lacks this value, restore the original bound from the source request or restart the window from its last completed watermark with idempotent page writes. A changed overlap setting applies only when starting a new window.
+
 ## Supported numeric ranges
 
 The limits apply to numbers in the serialized JSON, including nested arrays and objects. Quoted numeric identifiers remain strings. Booleans retain their JSON type.
@@ -60,8 +72,8 @@ from sqlalchemy import JSON, BigInteger, Column, Integer, MetaData, String, Tabl
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from projection_kit import Row, Settings, open_projection
-from projection_kit.ingestion import ChangeFeed
-from projection_kit.inventory import DatabaseSource, InventoryColumns
+from projection_kit.ingestion.feed import ChangeFeed
+from projection_kit.ingestion.inventory import DatabaseSource, InventoryColumns
 
 builds = Table(
     "builds",
@@ -104,7 +116,7 @@ For external database writers use `async with feed.running():` around the servin
 
 A sequence can allocate 41 and 42 and expose 42 first. Once the checkpoint reaches 42, a late 41 is invisible. Use one fenced producer per partition, a commit-ordered database log, or the optional SQLAlchemy counter below. A process-local lock alone cannot order external writers.
 
-1. In a migration, create `revision_counters` from `projection_kit.inventory` using its metadata. Seed one row per partition with `partition_key` and `position` equal to the highest existing revision (zero for a new partition). Stop existing writers during adoption.
+1. In a migration, create `revision_counters` from `projection_kit.ingestion.inventory` using its metadata. Seed one row per partition with `partition_key` and `position` equal to the highest existing revision (zero for a new partition). Stop existing writers during adoption.
 2. Use SQLAlchemy 2.0.43 or later with driver autocommit disabled. Inside a real transaction call `positions = await conn.run_sync(reserve_revisions, partition, len(changes))` for a nonempty batch. Synchronous SQLAlchemy callers use `reserve_revisions(conn, partition, count)`. Assign each returned position exactly once, writing the corresponding records in that same transaction.
 3. Every producer must use the same counter before touching source rows. The update holds the row lock until commit. Use transactional tables, no autocommit, and retry the entire transaction on serialization failure. A rollback releases the reservation. SQLite serializes database writes.
 

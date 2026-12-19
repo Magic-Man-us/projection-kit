@@ -15,10 +15,15 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from examples.tickets import Ticket, edit
 from projection_kit import Scope, Server, Settings, SQLite, open_projection
-from projection_kit.api import create_app
-from projection_kit.errors import ReplayError, RevisionConflict, StorageError, WriterUnavailable
-from projection_kit.replica import Replica
-from projection_kit.wire import ResponseEnvelope
+from projection_kit.contracts.errors import (
+    ReplayError,
+    RevisionConflict,
+    StorageError,
+    WriterUnavailable,
+)
+from projection_kit.contracts.wire import ResponseEnvelope
+from projection_kit.replica.sqlite import Replica
+from projection_kit.transport.api import create_app
 from tests.support.host import identify
 
 
@@ -147,7 +152,7 @@ def test_managed_source_bootstraps_and_stops_before_reopening(tmp_path: Path) ->
 
     from examples.tickets import Fixture
     from projection_kit import Page
-    from projection_kit.polling import PollSettings
+    from projection_kit.configuration.writer import PollSettings
 
     async def check() -> None:
         started = asyncio.Event()
@@ -214,7 +219,7 @@ def test_initial_failure_releases_storage(tmp_path: Path) -> None:
     import asyncio
 
     from projection_kit import Page
-    from projection_kit.errors import TransientSourceError
+    from projection_kit.contracts.errors import TransientSourceError
 
     class Unavailable:
         async def fetch(self, since: int, until: int, token: str | None) -> Page[Ticket]:
@@ -280,3 +285,83 @@ def test_context_exit_retires_cached_reads_and_waiters(variable: str | None) -> 
             await anext(owner.catchup(scope, initial))
 
     asyncio.run(check())
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "ALTER TABLE state DROP COLUMN repair_v1",
+        "ALTER TABLE current DROP COLUMN leaf_v1",
+        "DROP INDEX repair_paths; ALTER TABLE current DROP COLUMN prefix_v1",
+        "ALTER TABLE history DROP COLUMN checksum_v1",
+        "DROP TABLE current",
+        "DELETE FROM state",
+    ],
+)
+def test_unsupported_journal_is_unchanged(tmp_path: Path, damage: str) -> None:
+    """An incomplete journal must not be reopened with a fresh generation."""
+    from contextlib import closing
+
+    from projection_kit.storage.journal import Journal
+
+    path = tmp_path / "journal.db"
+    with Journal(Ticket, path) as journal:
+        journal.apply([edit("a", 1, "saved")], mark=42)
+        journal.db.executescript(damage)
+        before = list(journal.db.iterdump())
+
+    with pytest.raises(StorageError, match=r"Unsupported SQLite schema|Missing journal generation"):
+        Journal(Ticket, path)
+    with closing(sqlite3.connect(path)) as db:
+        assert list(db.iterdump()) == before
+
+
+@pytest.mark.integration
+@pytest.mark.database
+@pytest.mark.parametrize("variable", ["PG_TEST_URL", "MYSQL_TEST_URL"])
+def test_server_rejects_incompatible_tables_without_changing_progress(
+    variable: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Isolate the four test tables from any journals on this disposable server."""
+    import asyncio
+
+    from sqlalchemy import MetaData, select, text
+
+    from projection_kit.storage import server
+    from projection_kit.storage.sql import writer
+
+    url = os.getenv(variable)
+    if not url:
+        pytest.skip("requires disposable server")
+    prefix = f"test_{uuid4().hex}_"
+    schema = MetaData()
+    for table in server.schema.tables.values():
+        table.to_metadata(schema, name=prefix + table.name)
+    state = schema.tables[prefix + "pk_state"]
+    monkeypatch.setattr(server, "schema", schema)
+    monkeypatch.setattr(server, "state", state)
+
+    async def check(dsn: str) -> None:
+        db = server.database(dsn)
+        try:
+            await server.install(db)
+            await server.install(db)
+            async with writer(Ticket, db, "sample"):
+                pass
+            async with db.begin() as conn:
+                await conn.execute(text(f"ALTER TABLE {prefix}pk_log DROP COLUMN checksum_v1"))
+
+            with pytest.raises(StorageError, match=r"Unsupported database schema.*pk_log"):
+                await server.install(db)
+            with pytest.raises(StorageError, match=r"Unsupported database schema.*pk_log"):
+                async with writer(Ticket, db, "sample"):
+                    pytest.fail("writer admitted with an incomplete journal")
+            async with db.begin() as conn:
+                assert await conn.scalar(select(state.c.epoch)) == 1
+        finally:
+            async with db.begin() as conn:
+                await conn.run_sync(schema.drop_all)
+            await db.dispose()
+
+    asyncio.run(check(url))

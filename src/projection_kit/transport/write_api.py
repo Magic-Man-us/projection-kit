@@ -9,7 +9,8 @@ from ..contracts.errors import RevisionConflict, optional_dependency
 from ..contracts.identity import IdentityError
 from ..contracts.models import Contract, Key
 from ..contracts.wire import ErrorEnvelope
-from ..documents import DocumentRepository, WriteReceipt, WriteRequest
+from ..documents.models import WriteReceipt, WriteRequest
+from ..documents.repository import DocumentRepository
 from ..observability.middleware import Exchange
 from .api import Identify, error_response, json_body
 

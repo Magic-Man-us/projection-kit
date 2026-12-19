@@ -11,7 +11,7 @@ from sqlalchemy import Column, MetaData, Table, Text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.schema import CreateSchema, DropSchema
 
-from projection_kit.sql import database
+from projection_kit.storage.server import database
 
 
 @asynccontextmanager

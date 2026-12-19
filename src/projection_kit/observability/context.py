@@ -13,6 +13,8 @@ from pydantic import BaseModel, Field
 
 from ..contracts.models import Contract
 
+__all__ = ["AuditEvent", "AuditSink", "RequestContext", "current_request"]
+
 type Scalar = str | bool | int | float | None
 type Outcome = Literal[
     "complete",

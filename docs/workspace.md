@@ -31,7 +31,7 @@ Start with the [single-file application](../examples/demo.py). Register once per
 Both ends share a selection contract and the **public** model. Only the host needs the private source model.
 
 ```python
-from projection_kit.models import Contract
+from projection_kit.contracts.models import Contract
 
 
 class Selection(Contract):
@@ -53,8 +53,9 @@ Use the authenticated reader’s identity in place of the sample values. Registe
 import os
 from pathlib import Path
 import httpx
-from projection_kit.query import Predicate, View
-from projection_kit.workspace import ProjectionClient, WorkspaceIdentity
+from projection_kit.query.models import Predicate, View
+from projection_kit.workspace.client import ProjectionClient
+from projection_kit.workspace.subscriptions import WorkspaceIdentity
 
 
 def make_http() -> httpx.AsyncClient:
@@ -102,7 +103,7 @@ In this example, `Selection(team="ci")` requests the team’s records from the p
 | `await builds.explain(view)` | SQLite's query plan without result rows or filter values. |
 | [`builds.watch(view)`](#watch-a-local-query) | An async iterator of local query results. |
 
-At startup, stored data stays hidden until the server confirms access. During a later outage, confirmed rows remain readable with status `offline`. The workspace cannot learn about permission changes while disconnected. Pass `require_ready=True` to `get` or `read` to reject offline data. Both raise `projection_kit.errors.WorkspaceUnavailable` if the subscription is unavailable, interrupted or replaced during the read. An empty result is still a successful read.
+At startup, stored data stays hidden until the server confirms access. During a later outage, confirmed rows remain readable with status `offline`. The workspace cannot learn about permission changes while disconnected. Pass `require_ready=True` to `get` or `read` to reject offline data. Both raise `projection_kit.contracts.errors.WorkspaceUnavailable` if the subscription is unavailable, interrupted or replaced during the read. An empty result is still a successful read.
 
 **Filters and ordering.** Use `Group(op="and", terms=(...))` or `Group(op="or", terms=(...))` to nest predicates. The catalog permits scalar fields and operators. Comparisons require the stored JSON type to match the catalog. For example, a numeric filter for `1` excludes `true` and `"1"`. Text `contains` is case-sensitive and literal. Missing and null fields match `is_null`. Without a sort field, `View(direction="desc")` returns keys in descending order. Field sort ties always use ascending keys. The page limit is 1–10,000. Expressions allow 128 nodes and `in` accepts up to 256 values.
 
@@ -136,14 +137,7 @@ A slow first sync can exceed the caller's deadline. Catch `TimeoutError` **insid
 
 The host validates HTTP bodies in Pydantic JSON mode, so strict dates, UUIDs, tuples and frozen sets can use their JSON representations. Validators that branch on `ValidationInfo.mode` see `json`. The workspace opens and closes its SQLite locks and replicas on the same worker thread.
 
-**Host migration.** Replace `credentials=` and `transport=` with `http_factory=`.
-Return a fresh HTTPX client configured for your application. The kit opens it once
-and closes it on shutdown. Both sync and repair use the same client. The server
-factories and `add_ingestion` now require an `identify` dependency. Return a
-stable, tenant-qualified principal from verified middleware state, or `None` to
-reject the request. Read and write callbacks receive this string in place of a
-secret. Recheck live access in the read callback. Keep the existing reader and
-tenant mappings so existing receipts remain valid.
+Return a dedicated HTTPX client from `http_factory`. The workspace uses it for both sync and repair. The [hosted service](#configure-the-hosted-service) verifies the principal on each request and rechecks live access in the read callback.
 
 ### Register queries once
 
@@ -155,9 +149,9 @@ Field names are preferred when the query round-trips. For example, a field decla
 
 Reuse the same private directory and exact sync URL. The client chooses a file from the URL, identity, channel name, model module and qualified name, and frozen query. Switching from `localhost` to `127.0.0.1`, changing the port or path, or moving a model can trigger a fresh snapshot. Keep models in a stable importable module across processes. A local `View` change leaves the file selection alone.
 
-The two-process example now defines `Ticket` in `examples.demo`. If you ran the earlier example, its first run after this move uses a new file. Existing application models are unaffected.
+**Upgrading to 0.6.0.** The filename uses the payload class’s actual `__module__` and `__qualname__`. Moving a payload class, including a built-in Projection Kit model, selects a new file and starts a fresh sync. Changing only the imports in your application leaves the key unchanged if the payload class still lives in the same place. The client leaves old files and receipts untouched. For incompatible SQLite layouts, follow the [storage upgrade procedure](operations.md#upgrade-existing-storage).
 
-Existing string identities still work. Keep the original string to reuse that file. Switching to structured identity deliberately creates a separate file. Credentials can rotate without changing either identity. The workspace sorts serialized set and frozenset members when deriving the filename. Ordered lists and tuples retain their order. A previously unordered selection may bootstrap once if its old filename used a different order. The client leaves old files untouched. Custom serializers must produce deterministic JSON.
+Keep the same string or structured identity to reuse the file. Credentials can rotate independently. Switching identity formats creates a separate file. The workspace sorts serialized set and frozenset members when deriving the filename. Ordered lists and tuples retain their order. Custom serializers must produce deterministic JSON.
 
 Register up to 32 distinct channel names per client before entry. The host and workspace accept Python identifiers up to 64 characters. For example, use `build_events` for a two-word name. Invalid names fail in `subscribe` before the client opens files. Share the returned handle when two consumers need the same dataset. Change filters at runtime with `read` or `watch`. For a different channel set, close the client and register the desired set on a new one using the same directory and identity. This releases file locks before reopening and lets unchanged selections offer their committed receipts.
 
@@ -180,8 +174,8 @@ The workspace checks the catalog before applying frames. A row may still fail va
 After the workspace is ready, a background agent can follow a filtered page using the existing subscription.
 
 ```python
-from projection_kit.errors import WorkspaceUnavailable
-from projection_kit.workspace import LocalRepository
+from projection_kit.contracts.errors import WorkspaceUnavailable
+from projection_kit.workspace.client import LocalRepository
 
 
 async def watch_failures(builds: LocalRepository[Badge]) -> None:
@@ -201,7 +195,7 @@ The first read returns the current page, even when empty. Later reads use the sa
 The host can derive a catalog from its public Pydantic model. Select paths explicitly. Adding a model field never makes it queryable automatically.
 
 ```python
-from projection_kit.catalog import Catalog, LocalIndex
+from projection_kit.contracts.catalog import Catalog, LocalIndex
 
 
 class Owner(Contract):
@@ -220,9 +214,9 @@ view = View(filter=Predicate(field="custom.score", op="gte", value=80), sort="ow
 
 Check the [numeric storage limits](ingestion.md#supported-numeric-ranges) before choosing numeric indexes or writing large identifiers.
 
-Use serialized names. Catalogs and workspace identity hashes follow the names in each model’s round-trip JSON dump. Pydantic 2.10 accepts the `serialize_by_alias` key but ignores it when dumping. On runtimes that support this setting, each nested model controls its own aliases. For example, a child that emits `points` for its `score` field is queried as `details.points`. Each dot separates identifier segments such as `owner.name`. Array offsets and arbitrary JSON paths are unsupported. A typed dictionary provides the value type but cannot guarantee that a key exists in a particular record. Missing values match `is_null`. Strings support literal substring search, numbers support ranges, and all three scalar kinds support equality, inequality, membership and null checks.
+Use serialized names. Catalogs and workspace identity hashes follow the names in each model’s round-trip JSON dump. Projection Kit 0.6.0 requires Pydantic 2.12 or later in the 2.x series. Each nested model controls its own `serialize_by_alias` setting. For example, a child that emits `points` for its `score` field is queried as `details.points`. Each dot separates identifier segments such as `owner.name`. Array offsets and arbitrary JSON paths are unsupported. A typed dictionary provides the value type but cannot guarantee that a key exists in a particular record. Missing values match `is_null`. Strings support literal substring search, numbers support ranges, and all three scalar kinds support equality, inequality, membership and null checks.
 
-Use explicit `FilterField` entries for custom labels, narrower operator lists or a specific scalar kind in mixed JSON. Channel registration validates the catalog before serving requests. A misspelled model field, incompatible type or read-only computed property fails at startup. Upgrade workspace readers before publishing dotted keys. Older readers accept only top-level identifiers. A catalog limits local query capabilities. Authorization and projection still determine what data reaches disk.
+Use explicit `FilterField` entries for custom labels, narrower operator lists or a specific scalar kind in mixed JSON. Channel registration validates the catalog before serving requests. A misspelled model field, incompatible type or read-only computed property fails at startup. A catalog limits local query capabilities. Authorization and projection still determine what data reaches disk.
 
 Nested Pydantic dataclasses use their own serialization settings. Standard dataclasses without a configuration inherit the enclosing settings. Check `row.model_dump(mode="json", round_trip=True)` for the field names to use in filters and indexes. Pydantic stores `Json[T]` as text in that dump, so a field declared as `blob: Json[dict[str, int]]` supports string comparisons on `blob`. The path `blob.rank` is unavailable. Use a nested model or a typed dictionary directly when you need to query individual values.
 
@@ -232,8 +226,8 @@ For a model with `custom: dict[str, Any]`, the host must declare the type of eac
 from typing import Any
 
 from pydantic import BaseModel
-from projection_kit.catalog import Catalog, FilterField
-from projection_kit.query import Predicate, View
+from projection_kit.contracts.catalog import Catalog, FilterField
+from projection_kit.query.models import Predicate, View
 
 
 class Ticket(BaseModel):
@@ -265,7 +259,7 @@ leaderboard = View(
 )
 ```
 
-Pass `indexes=(score_index,)` to `client.subscribe` for that dataset, or set it in the [dataset plan](configuration.md). Put equality fields first and the sort field last. Direction applies only to the last field. The kit appends the ascending key for ties. For a standalone replica, call `projection_kit.query.configure_indexes(replica, catalog, (score_index,))` on its owning thread.
+Pass `indexes=(score_index,)` to `client.subscribe` for that dataset, or set it in the [dataset plan](configuration.md). Put equality fields first and the sort field last. Direction applies only to the last field. The kit appends the ascending key for ties. For a standalone replica, call `projection_kit.query.sqlite.configure_indexes(replica, catalog, (score_index,))` on its owning thread.
 
 Check `await builds.explain(leaderboard)` on the matching repository. Look for an index search and check for temporary sorts. Continuing from a position can sort a bounded merge of up to three page-sized ranges. An unindexed view can still scan the table. SQLite chooses the plan, and extra indexes cost disk space and write time. [Measure the actual view](performance.md#local-sqlite-pages) before adding more.
 
@@ -277,11 +271,13 @@ This example uses separate source and projection storage. Supply the source engi
 
 ```python
 from projection_kit import Row, open_projection
-from projection_kit.api import channel, create_multiplex_app
-from projection_kit.catalog import Catalog
-from projection_kit.documents import DocumentRepository
-from projection_kit.ingestion import ChangeFeed
-from projection_kit.write_api import add_ingestion
+from projection_kit.configuration.timing import StreamSettings
+from projection_kit.contracts.catalog import Catalog
+from projection_kit.documents.repository import DocumentRepository
+from projection_kit.ingestion.feed import ChangeFeed
+from projection_kit.transport.api import create_multiplex_app
+from projection_kit.transport.channels import channel
+from projection_kit.transport.write_api import add_ingestion
 
 
 class Build(Contract):
@@ -304,10 +300,13 @@ async with db.connect() as reader, open_projection(Badge, settings) as engine:
             [channel("builds", engine, Selection, authorize_read, catalog=catalog)],
             identify=identify,
             signing_key=signing_key,
+            timing=StreamSettings(heartbeat=10),
         )
         add_ingestion(app, documents, authorize_write, identify=identify, drain=feed.drain)
         await serve(app)  # Application-owned ASGI host
 ```
+
+The example sets a ten-second heartbeat using the [HTTP timing policy](configuration.md#set-http-timing).
 
 The host supplies an async FastAPI dependency `identify(request)` returning a stable, tenant-qualified principal string or `None`. Verify the request before returning any principal. Never use unverified headers or a rotating secret as the principal. The asynchronous read callback accepts this principal and Selection and returns Scope or None. The write callback accepts the principal and WriteRequest[Build] and returns Writer(actor=..., tenant=...) or None. Writer fields provide audit identity. The callback must check tenant membership, keys and contents itself. The signing key must be stable and at least 32 random bytes. See [storage initialization](operations.md#configure-storage) for server-side projection migrations and [the tested callbacks](../tests/workspace/test_workspace.py).
 
@@ -334,11 +333,11 @@ A successful response includes request_id, first and last. Those positions descr
 
 The same operation is available through `await documents.write(WriteRequest[Build](...))` with a tuple of Mutation objects. Use upsert or delete for a single record and pass request_id for retry safety. Reads and writes require nonempty string keys. Supply complete JSON object models that round-trip through Pydantic. A batch accepts 1–500 distinct keys. An omitted value fails validation. Limit HTTP body size at the serving boundary to match your deployment.
 
-The repository atomically allocates positions, replaces current records and stores a request digest and receipt. Reuse a stable ID for the same batch, including record order, across retries. IDs are scoped to partition and collection. Identical retries return the original receipt even after later edits. Different contents with the same ID produce HTTP 409. Missing credentials yield 401 and a refused writer yields 403. Malformed requests, non-finite numbers and documents that cannot round-trip return HTTP 422 with `invalid_request`. A rejected batch writes no records and reserves no revisions or receipt. Correct the payload and reuse the request ID. The optional drain runs **after commit**. If delivery fails, retry with the same ID. Startup and paced scans recover committed documents. External producers should use the same repository and counter.
+The repository atomically allocates positions, replaces current records and stores a request digest and receipt. Reuse a stable ID for the same batch, including record order, across retries. IDs are scoped to partition and collection. A matching request digest returns the original receipt even after later edits. A different digest for the same ID produces HTTP 409. Missing credentials yield 401 and a refused writer yields 403. Malformed requests, non-finite numbers and documents that cannot round-trip return HTTP 422 with `invalid_request`. A rejected batch writes no records and reserves no revisions or receipt. For HTTP 422, correct the payload and reuse the request ID. The optional drain runs **after commit**. If delivery fails, retry with the same ID. Startup and paced scans recover committed documents. External producers should use the same repository and counter.
 
-Existing Pydantic documents and revision values follow their declared model’s `revalidate_instances` policy. Treat shared objects as read-only. Explicit revalidation requires validators that are safe to repeat. For document retries and reconnect queries, the kit sorts native set and frozenset values recursively, including nested dataclasses with inherited aliases, typed extra fields and Pydantic `Json[set[str]]` values. Lists, tuples and batch records remain ordered. Keep custom serializers deterministic. A legacy receipt contains only a digest. A retry can match the original serialization, the earlier partially sorted representation or the current canonical order. If neither matches, the repository returns a conflict because the original contents cannot be reconstructed from a digest alone. Verify the committed write before issuing another request ID.
+Existing Pydantic documents and revision values follow their declared model’s `revalidate_instances` policy. Treat shared objects as read-only. Explicit revalidation requires validators that are safe to repeat. For document retries and reconnect queries, the kit sorts native set and frozenset values recursively, including nested dataclasses with inherited aliases, typed extra fields and Pydantic `Json[set[str]]` values. Lists, tuples and batch records remain ordered. Keep custom serializers deterministic.
 
-Current rows can coalesce intermediate changes.
+**Retries across an upgrade.** Version 0.6.0 compares only the current canonical digest. A stored receipt created with a different serialization can produce a `RevisionConflict` (HTTP 409) even for a retry of the same logical write. The failed retry leaves the records, receipt and revision counter unchanged. Reconcile outstanding requests against the committed source before switching versions. Verify the result before issuing a new request ID, since a second write could overwrite a later edit.
 
 ## Retain deletes and request IDs
 
@@ -347,7 +346,7 @@ By default both are retained indefinitely. Run `await documents.install()` seria
 Read each consumer’s committed watermark while its engine is open. Pass those saved integers as `badges_checkpoint` and `history_checkpoint`.
 
 ```python
-from projection_kit.documents import RetentionPolicy
+from projection_kit.documents.models import RetentionPolicy
 
 policy = RetentionPolicy(
     consumers=frozenset({"badges", "history"}),

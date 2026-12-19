@@ -4,7 +4,7 @@ import pytest
 
 from examples.tickets import Ticket
 from projection_kit import Row, Scope
-from projection_kit.models import Change, Contracts
+from projection_kit.contracts.models import Change, Contracts
 from projection_kit.synchronization.history import history_record
 from projection_kit.synchronization.visibility import coalesce, visibility_key
 

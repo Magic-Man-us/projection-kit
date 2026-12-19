@@ -7,31 +7,20 @@ from typing import Protocol
 
 from pydantic import BaseModel
 
-from ..configuration.writer import PollSettings
+from ..configuration.writer import DEFAULT_POLLING, PollSettings
 from ..contracts.errors import PaginationError, RevisionConflict
 from ..contracts.models import Observation, Page, Snapshot, require_model, validate_value
-from ..contracts.sources import RetryDelay, Source
+from ..contracts.sources import Source
 from ..observability.logs import record
 from ..observability.signals import Operation, telemetry
 from ..publication.batch import same_row
 from ..publication.live import Projection
 from ..publication.snapshots import SnapshotProjection
-from .scheduling import PollingJob, run_polling
+from .scheduling import PollingJob
 
-__all__ = [
-    "PollSettings",
-    "Poller",
-    "PollingJob",
-    "RequestSource",
-    "RetryDelay",
-    "SnapshotPoller",
-    "SnapshotSource",
-    "Source",
-    "run_polling",
-]
+__all__ = ["Poller", "RequestSource", "SnapshotPoller", "SnapshotSource"]
 
 logger = logging.getLogger(__name__)
-_DEFAULTS = PollSettings()
 
 
 class RequestSource[Q: BaseModel, R: BaseModel, T: BaseModel]:
@@ -171,15 +160,12 @@ class Poller[T: BaseModel](PollingJob):
     Args:
         engine: Writer whose watermark tracks completed windows in Unix milliseconds.
         source: Adapter that reads every page for the supplied bounds.
-        settings: Reuse a PollSettings instance. Omit when supplying individual options.
-        interval: Minimum seconds between request starts.
-        overlap_ms: Milliseconds to reread to catch late updates.
-        checkpoint_ms: Minimum milliseconds between routine durable checkpoints.
+        settings: Request spacing, scan schedule, overlap and checkpoint policy.
+            Omit for one-second request spacing and five seconds of overlap.
 
     Raises:
-        ValueError: Settings and individual options were mixed, a duration is
-            invalid, or reconcile_seconds was set for an incremental source.
-            Use WindowPoller for membership reconciliation.
+        ValueError: The policy configures membership reconciliation. Use WindowPoller
+            for sources that support sweeps.
     """
 
     def __init__(
@@ -187,27 +173,15 @@ class Poller[T: BaseModel](PollingJob):
         engine: Projection[T],
         source: Source[T],
         *,
-        settings: PollSettings | None = None,
-        interval: float | None = None,
-        overlap_ms: int | None = None,
-        checkpoint_ms: int | None = None,
-    ):
-        policy = settings
-        if policy is None:
-            policy = PollSettings(
-                interval=_DEFAULTS.interval if interval is None else interval,
-                overlap_ms=_DEFAULTS.overlap_ms if overlap_ms is None else overlap_ms,
-                checkpoint_ms=_DEFAULTS.checkpoint_ms if checkpoint_ms is None else checkpoint_ms,
-            )
-        elif interval is not None or overlap_ms is not None or checkpoint_ms is not None:
-            raise ValueError("pass settings or individual polling options, not both")
-        policy._validate_incremental()
-        super().__init__(engine.generation, policy.interval, policy.scan_interval)
+        settings: PollSettings = DEFAULT_POLLING,
+    ) -> None:
+        settings._validate_incremental()
+        super().__init__(engine.generation, settings.interval, settings.scan_interval)
         self.engine = engine
         self.source = source
-        self.overlap_ms = policy.overlap_ms
+        self.overlap_ms = settings.overlap_ms
+        self.checkpoint_ms = settings.checkpoint_ms
         self._completed = 0
-        self.checkpoint_ms = policy.checkpoint_ms
 
     async def scan(self) -> int:
         """Commit one fixed time window, following all continuation tokens.

@@ -9,12 +9,13 @@ from tempfile import TemporaryDirectory
 from pydantic import BaseModel
 
 from projection_kit import Observation, Page, Projection, Row, Scope
-from projection_kit.engine import Engine
-from projection_kit.journal import Journal
-from projection_kit.models import Snapshot
-from projection_kit.polling import Poller, SnapshotPoller
-from projection_kit.registry import ProjectionRegistry
-from projection_kit.replica import Replica
+from projection_kit.configuration.writer import PollSettings
+from projection_kit.contracts.models import Snapshot
+from projection_kit.ingestion.polling import Poller, SnapshotPoller
+from projection_kit.ingestion.registry import ProjectionRegistry
+from projection_kit.publication.engine import Engine
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
 
 # Fixture authorization. A real host derives grants from the authenticated reader.
 GRANT = Scope(reader="demo", policy_version="1", topics=frozenset({"operations"}))
@@ -108,7 +109,9 @@ async def demo(directory: Path) -> tuple[list[Impact], list[Impact]]:
             "tickets", Poller(tickets, Changes("t1", Ticket(product_id="p1", status="open")))
         )
         registry.register("taxonomy", SnapshotPoller(products, Catalog()))
-        registry.register("incidents", Poller(incidents, feed, interval=0.05))
+        registry.register(
+            "incidents", Poller(incidents, feed, settings=PollSettings(interval=0.05))
+        )
         async with registry.running(), asyncio.timeout(5):
             async with asyncio.TaskGroup() as tasks:
                 tasks.create_task(mirror(tickets, queue))

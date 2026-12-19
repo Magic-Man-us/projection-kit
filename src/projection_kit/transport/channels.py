@@ -25,16 +25,17 @@ from ..contracts.wire import (
     ResponseEnvelope,
     schemas,
 )
-from ..observability import telemetry
 from ..observability.logs import failure
 from ..observability.middleware import Exchange
-from ..observability.signals import Operation
+from ..observability.signals import Operation, telemetry
 from ..publication.live import Projection, Reader
 from ..recovery.delivery import DeliveryPlan, Message
 from ..recovery.stream import Session
 from ..synchronization.receipts import valid
 from .multiplex import merge
 from .sse import EventEncoder
+
+__all__ = ["Authorize", "Channel", "channel"]
 
 EMPTY_CATALOG = Catalog(fields=())
 logger = logging.getLogger(__name__)

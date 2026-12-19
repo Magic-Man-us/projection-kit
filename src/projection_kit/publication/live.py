@@ -33,8 +33,6 @@ from ..observability.logs import record
 from ..observability.signals import Operation, telemetry
 from ..synchronization.visibility import Visibility, coalesce, visibility_key
 
-__all__ = ["Projection"]
-
 logger = logging.getLogger(__name__)
 
 

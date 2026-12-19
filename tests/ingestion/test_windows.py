@@ -7,10 +7,11 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from projection_kit.errors import PaginationError
+from projection_kit.configuration.writer import PollSettings
+from projection_kit.contracts.errors import PaginationError
 from projection_kit.ingestion import scheduling, windows
-from projection_kit.polling import PollingJob, PollSettings
-from projection_kit.windows import Phase, Progress, WindowPage, WindowPoller
+from projection_kit.ingestion.scheduling import PollingJob
+from projection_kit.ingestion.windows import Phase, Progress, WindowPage, WindowPoller
 from tests.support.windows import NOW, Source
 
 pytestmark = pytest.mark.unit
@@ -47,7 +48,7 @@ def test_concurrent_steps_preserve_saved_watermark() -> None:
         source = Source()
         source.pages = [WindowPage([]), WindowPage([])]
         start = Progress(phase=Phase.LIVE, watermark=NOW)
-        job = WindowPoller(source, start, interval=0.001, checkpoint_seconds=0)
+        job = WindowPoller(source, start, settings=PollSettings(interval=0.001, checkpoint_ms=0))
         later = NOW + timedelta(seconds=2)
         await asyncio.gather(job.step(later), job.step(NOW + timedelta(seconds=1)))
         assert job.progress.watermark == later
@@ -137,23 +138,21 @@ def test_invalid_resume() -> None:
         Progress(phase=Phase.BACKFILL, watermark=NOW, since=NOW, until=NOW, cursor="x")
 
 
-def test_legacy_continuation_freezes_configured_overlap_on_next_page() -> None:
-    async def check() -> None:
-        source = Source()
-        source.pages = [WindowPage([], "second")]
-        until = NOW + timedelta(seconds=10)
-        old = Progress(phase=Phase.CATCHUP, watermark=NOW, until=until, cursor="first")
-        await WindowPoller(source, old).step(until)
-        assert source.saved and source.saved.since == NOW - timedelta(seconds=5)
-
-    asyncio.run(check())
+@pytest.mark.parametrize("phase", [Phase.CATCHUP, Phase.LIVE])
+def test_update_continuation_requires_saved_lower_bound(phase: Phase) -> None:
+    until = NOW + timedelta(seconds=10)
+    with pytest.raises(ValidationError, match="since"):
+        Progress(phase=phase, watermark=NOW, until=until, cursor="first")
+    with pytest.raises(ValidationError, match="since"):
+        Progress(phase=phase, watermark=NOW, since=None, until=until, cursor="first")
 
 
-def test_live_restart_freezes_bounds_and_throttles_single_page_checkpoints() -> None:
+@pytest.mark.parametrize("phase", [Phase.CATCHUP, Phase.LIVE])
+def test_restart_freezes_bounds_and_throttles_single_page_checkpoints(phase: Phase) -> None:
     async def check() -> None:
         source = Source()
         source.pages = [WindowPage(["first"], "next"), WindowPage(["second"]), WindowPage([])]
-        start = Progress(phase=Phase.LIVE, watermark=NOW)
+        start = Progress(phase=phase, watermark=NOW)
         until = NOW + timedelta(seconds=10)
         later = until + timedelta(seconds=20)
         job = WindowPoller(source, start)
@@ -162,7 +161,7 @@ def test_live_restart_freezes_bounds_and_throttles_single_page_checkpoints() -> 
         resumed = WindowPoller(
             source,
             Progress.model_validate(source.saved.model_dump(mode="json")),
-            overlap_seconds=30,
+            settings=PollSettings(overlap_ms=30_000),
         )
         await resumed.step(later)
         assert source.calls[1] == (NOW - timedelta(seconds=5), until, "next")
@@ -192,26 +191,39 @@ def test_blank_continuation_never_reaches_storage() -> None:
     asyncio.run(check())
 
 
-def test_window_timing_uses_explicit_units() -> None:
-    start = Progress(phase=Phase.BACKFILL, watermark=NOW)
-    with pytest.raises(ValueError):
-        WindowPoller(Source(), start, interval=True)
-    with pytest.raises(ValueError):
-        WindowPoller(Source(), start, overlap_seconds=False)
-    with pytest.raises(ValueError):
-        WindowPoller(Source(), start, reconcile_seconds=True)
-    WindowPoller(Source(), start, interval=0.5, overlap_seconds=0)
-
-
-def test_window_checkpoint_cadence() -> None:
+def test_window_defaults_and_explicit_units(clock: list[float]) -> None:
     source = Source()
-    start = Progress(phase=Phase.LIVE, watermark=NOW)
-    with pytest.raises(ValueError):
-        WindowPoller(source, start, checkpoint_seconds=True)
-    source.pages = [WindowPage([])]
-    job = WindowPoller(source, start, checkpoint_seconds=0)
-    asyncio.run(job.step(NOW + timedelta(seconds=1)))
-    assert source.saved == job.progress
+    start = Progress(phase=Phase.BACKFILL, watermark=NOW)
+    job = WindowPoller(source, start)
+    assert job.interval == 1
+    assert job.overlap == timedelta(seconds=5)
+    assert job.checkpoint_seconds == 60
+    assert job.next_sweep == clock[0] + 86_400
+
+    policy = PollSettings(interval=0.5, overlap_ms=0, checkpoint_ms=250, reconcile_seconds=30)
+    custom = WindowPoller(source, start, settings=policy)
+    assert custom.interval == 0.5
+    assert custom.overlap == timedelta(0)
+    assert custom.checkpoint_seconds == 0.25
+    assert custom.next_sweep == clock[0] + 30
+
+
+@pytest.mark.parametrize("checkpoint_ms", [0, 500])
+def test_window_checkpoint_cadence(checkpoint_ms: int) -> None:
+    async def check() -> None:
+        source = Source()
+        source.pages = [WindowPage([]) for _ in range(3)]
+        start = Progress(phase=Phase.LIVE, watermark=NOW)
+        policy = PollSettings(interval=0.25, checkpoint_ms=checkpoint_ms)
+        job = WindowPoller(source, start, settings=policy)
+        for second in range(1, 4):
+            await job.step(NOW + timedelta(seconds=second))
+            if checkpoint_ms and second < 3:
+                assert source.saved is None
+            else:
+                assert source.saved == job.progress
+
+    asyncio.run(check())
 
 
 @pytest.fixture(autouse=True)
@@ -267,15 +279,11 @@ def test_live_schedule_does_not_delay_backfill_or_pages(clock: list[float]) -> N
             interval=2, scan_interval=60, checkpoint_ms=0, overlap_ms=250, reconcile_seconds=450
         )
         job = WindowPoller(source, Progress(phase=Phase.BACKFILL, watermark=NOW), settings=policy)
-        with pytest.raises(ValueError, match="only once"):
-            WindowPoller(source, job.progress, settings=policy, reconcile_seconds=50)
         for expected in (100, 102, 162, 164, 222):
             await job.scan()
             assert clock[0] == expected
         assert job.overlap == timedelta(milliseconds=250)
         assert source.saved == job.progress
-        with pytest.raises(ValueError, match="individual"):
-            WindowPoller(source, job.progress, settings=policy, interval=1)
 
     asyncio.run(check())
 
@@ -295,7 +303,11 @@ def test_resumed_window_uses_first_local_page_as_schedule_anchor(clock: list[flo
         source = Source()
         source.pages = [WindowPage([], "end"), WindowPage([]), WindowPage([])]
         progress = Progress(
-            phase=Phase.LIVE, watermark=NOW, until=NOW + timedelta(seconds=1), cursor="saved"
+            phase=Phase.LIVE,
+            watermark=NOW,
+            since=NOW,
+            until=NOW + timedelta(seconds=1),
+            cursor="saved",
         )
         job = WindowPoller(source, progress, settings=PollSettings(interval=2, scan_interval=60))
         for expected in (100, 102, 160):
@@ -362,7 +374,7 @@ def test_overlap_stops_at_earliest_utc_instant() -> None:
     source.pages = [WindowPage([])]
     earliest = datetime.min.replace(tzinfo=UTC)
     start = Progress(phase=Phase.LIVE, watermark=earliest + timedelta(seconds=1))
-    asyncio.run(WindowPoller(source, start, overlap_seconds=5).step(NOW))
+    asyncio.run(WindowPoller(source, start, settings=PollSettings(overlap_ms=5000)).step(NOW))
     assert source.calls == [(earliest, NOW, None)]
 
 

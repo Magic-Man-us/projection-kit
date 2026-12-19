@@ -4,7 +4,7 @@ Start with the [ticket demo](README.md#quick-start). Use the [component map](doc
 
 ## Choose where the change belongs
 
-Follow the [write and reconnect paths](docs/reference.md#follow-a-write-and-a-reconnect). Put the implementation and its tests in the matching directories. For example, change SQL compilation in [query/compiler.py](src/projection_kit/query/compiler.py) and exercise it in [query tests](tests/query/). Keep supported imports stable. See [package ownership](AGENTS.md#package-ownership) for dependency rules and [the import checks](tests/contracts/test_architecture.py) for the enforced boundaries.
+Follow the [write and reconnect paths](docs/reference.md#follow-a-write-and-a-reconnect). Put the implementation and its tests in the matching directories. For example, change SQL compilation in [query/compiler.py](src/projection_kit/query/compiler.py) and exercise it in [query tests](tests/query/). Import from the defining module and update callers in the same change. Document breaking changes in the [upgrade guide](docs/reference.md#migrating-existing-imports). See [package ownership](AGENTS.md#package-ownership) for dependency rules and [the import checks](tests/contracts/test_architecture.py) for the enforced boundaries.
 
 ## Verify your changes
 

@@ -8,7 +8,7 @@ from datetime import datetime
 from functools import lru_cache
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, RootModel, ValidationError
+from pydantic import BaseModel, RootModel, ValidationError
 from pydantic_core import to_json, to_jsonable_python
 
 MAX_POSITION = 2**63 - 1
@@ -75,7 +75,7 @@ def same_value(left: object, right: object) -> bool:
 
 
 def uses_serialization_aliases(model: type[object], *, inherited: bool = False) -> bool:
-    """Pydantic 2.10 accepts the config key but always dumps by field name by default."""
+    """Use the serializer settings of the model or the enclosing dataclass."""
     config = (
         model.model_config
         if issubclass(model, BaseModel)
@@ -83,9 +83,7 @@ def uses_serialization_aliases(model: type[object], *, inherited: bool = False) 
     )
     if config is None:
         return inherited  # Standard dataclasses inherit the enclosing serializer settings.
-    return "serialize_by_alias" in ConfigDict.__annotations__ and bool(
-        config.get("serialize_by_alias")
-    )
+    return bool(config.get("serialize_by_alias"))
 
 
 def identity_hash(value: str) -> str:
@@ -93,16 +91,11 @@ def identity_hash(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
-def identity_data(
-    model: BaseModel, *, by_alias: bool = False, legacy: bool = False
-) -> dict[str, Any]:
+def identity_data(model: BaseModel, *, by_alias: bool = False) -> dict[str, Any]:
     """Normalize only native unordered containers in a fresh serialization."""
-    data = (
-        model.model_dump(mode="json", round_trip=True, by_alias=True)
-        if by_alias
-        else model.model_dump(mode="json", round_trip=True)
-    )
-    normalize_sets(model, data, by_alias=by_alias, owner=type(model), legacy=legacy)
+    # None honors each nested model's serialization settings.
+    data = model.model_dump(mode="json", round_trip=True, by_alias=True if by_alias else None)
+    normalize_sets(model, data, by_alias=by_alias, owner=type(model))
     return data
 
 
@@ -129,7 +122,7 @@ def validate_numbers(value: object, *, document: bool = False) -> None:
 
 
 def encode_identity(data: object) -> str:
-    """Keep the persisted request digest format stable."""
+    """Serialize one canonical identity with sorted object keys and finite numbers."""
     try:
         return json.dumps(data, sort_keys=True, allow_nan=False, separators=(",", ":"))
     except ValueError as exc:
@@ -145,13 +138,11 @@ def round_trips(model: BaseModel, encoded: str) -> bool:
     return same_value(restored, model)
 
 
-def validated_identity(
-    model: BaseModel, label: str, *, legacy: bool = False
-) -> tuple[dict[str, Any], str]:
+def validated_identity(model: BaseModel, label: str) -> tuple[dict[str, Any], str]:
     """Prefer existing field names, falling back to aliases only for a lossless round trip."""
     previous: str | None = None
     for aliases in (False, True):
-        data = identity_data(model, by_alias=aliases, legacy=legacy)
+        data = identity_data(model, by_alias=aliases)
         encoded = encode_identity(data)
         if encoded == previous:
             break
@@ -195,28 +186,22 @@ def normalize_sets(
     by_alias: bool,
     owner: type[BaseModel],
     inherited: bool = False,
-    legacy: bool = False,
 ) -> object:
     """Sort sets in a fresh round-trip dump, preserving ordered sequences and aliases."""
     if isinstance(value, BaseModel):
         owner = type(value)
         inherited = uses_serialization_aliases(owner)
     elif is_dataclass(value) and not isinstance(value, type):
-        # Earlier receipts inherited directly from the model, skipping enclosing dataclasses.
-        if legacy:
-            inherited = uses_serialization_aliases(owner)
         inherited = uses_serialization_aliases(type(value), inherited=inherited)
 
     def visit(member: object, item: object) -> object:
-        return normalize_sets(
-            member, item, by_alias=by_alias, owner=owner, inherited=inherited, legacy=legacy
-        )
+        return normalize_sets(member, item, by_alias=by_alias, owner=owner, inherited=inherited)
 
     if isinstance(value, RootModel):
         return visit(value.root, encoded)
     if isinstance(value, (set, frozenset)) and isinstance(encoded, str):
         # Json[set[T]] stores a JSON array as text. Leave custom encodings alone.
-        if not legacy and encoded.startswith("[") and encoded == to_json(value).decode():
+        if encoded.startswith("[") and encoded == to_json(value).decode():
             return to_json(visit(value, json.loads(encoded))).decode()
     elif isinstance(encoded, list) and isinstance(value, (set, frozenset, list, tuple)):
         if len(value) == len(encoded):

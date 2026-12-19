@@ -6,12 +6,13 @@ from pathlib import Path
 import pytest
 
 from examples.tickets import Ticket, edit
-from projection_kit import Scope
-from projection_kit.engine import Engine
-from projection_kit.journal import Journal
-from projection_kit.models import Resume, Row
+from projection_kit import Row, Scope
+from projection_kit.contracts.models import Resume
+from projection_kit.merkle.tree import key_prefix
+from projection_kit.publication.engine import Engine
 from projection_kit.recovery.protocol import Offer, Patch, difference
-from projection_kit.replica import Replica
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
 from tests.support.host import identify
 from tests.support.loopback import receive_once
 from tests.support.merkle_reference import SCOPE, replica_tree, tree_from_rows
@@ -30,7 +31,9 @@ def test_same_sequence_damage_and_atomic_verification() -> None:
         local.db.execute("UPDATE items SET payload=CAST(x'80' AS TEXT) WHERE key='4'")
         local.db.execute("DELETE FROM items WHERE key='2'")
         local.db.execute(
-            "INSERT INTO items(key,payload,leaf_v1) SELECT 'extra',payload,leaf_v1 FROM items WHERE key='3'"
+            "INSERT INTO items(key,payload,leaf_v1,prefix) "
+            "SELECT 'extra',payload,leaf_v1,? FROM items WHERE key='3'",
+            (key_prefix("extra"),),
         )
         local.db.commit()
         tree = tree_from_rows(snapshot.upserts)
@@ -56,7 +59,7 @@ def test_same_sequence_damage_and_atomic_verification() -> None:
             upserts=tuple(r for r in snapshot.upserts if r.key in keys),
             removes=tuple(removes),
         )
-        from projection_kit.errors import ReplayError
+        from projection_kit.contracts.errors import ReplayError
 
         with pytest.raises(ReplayError):
             local._repair(offer, patch.model_copy(update={"upserts": ()}))
@@ -102,9 +105,9 @@ def test_http_repair(mode: str, monkeypatch: pytest.MonkeyPatch, peer: str) -> N
     from starlette.types import Message
 
     from projection_kit import Observation
-    from projection_kit.api import create_app
+    from projection_kit.contracts.wire import ResponseEnvelope
     from projection_kit.recovery.protocol import decline
-    from projection_kit.wire import ResponseEnvelope
+    from projection_kit.transport.api import create_app
 
     class Query(BaseModel):
         pass
@@ -419,7 +422,8 @@ def test_single_edit_cost(count: int) -> None:
 
 
 def test_incremental_buckets_freeze_and_hide_unrelated_rows() -> None:
-    from projection_kit.models import Change, Row
+    from projection_kit import Row
+    from projection_kit.contracts.models import Change
     from projection_kit.recovery.index import Index
 
     def row(key: str, status: str, group: str = "payments") -> Row[Ticket]:
@@ -530,8 +534,7 @@ def test_reopened_python_repair(
     from collections.abc import Callable
     from time import perf_counter
 
-    from projection_kit.merkle.tree import key_prefix
-    from projection_kit.models import Cursor
+    from projection_kit.contracts.models import Cursor
     from projection_kit.recovery.bootstrap import prime
     from projection_kit.recovery.stream import Session, repair
 

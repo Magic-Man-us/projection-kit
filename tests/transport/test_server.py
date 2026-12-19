@@ -6,8 +6,9 @@ import os
 import sqlite3
 import tempfile
 import unittest
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing, asynccontextmanager, closing
+from functools import partial
 from pathlib import Path
 from typing import BinaryIO
 from unittest.mock import AsyncMock, patch
@@ -22,20 +23,27 @@ from sqlalchemy.pool import PoolProxiedConnection
 
 from examples.tickets import Ticket, edit
 from projection_kit import Observation, Row, Scope
-from projection_kit.api import create_app
-from projection_kit.engine import Engine
-from projection_kit.errors import ReplayError, RevisionConflict, StorageError, WriterUnavailable
-from projection_kit.journal import Journal
+from projection_kit.configuration.timing import StreamSettings
+from projection_kit.contracts.errors import (
+    ReplayError,
+    RevisionConflict,
+    StorageError,
+    WriterUnavailable,
+)
+from projection_kit.contracts.models import Frame, Snapshot
+from projection_kit.contracts.wire import ResponseEnvelope
+from projection_kit.ingestion.polling import SnapshotPoller
 from projection_kit.merkle.fingerprint import fingerprint
-from projection_kit.models import Frame, Snapshot
-from projection_kit.polling import SnapshotPoller
 from projection_kit.publication.batch import Batch
-from projection_kit.replica import Replica
-from projection_kit.storage.server import history, rows
-from projection_kit.storage.sql import SqlProjection, database, install, writer
+from projection_kit.publication.engine import Engine
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
+from projection_kit.storage.server import database, history, install, rows
+from projection_kit.storage.sql import SqlProjection, writer
 from projection_kit.synchronization.receipts import valid
+from projection_kit.transport.api import create_app, create_multiplex_app
+from projection_kit.transport.channels import channel
 from projection_kit.transport.sse import EventEncoder
-from projection_kit.wire import ResponseEnvelope
 from tests.support.host import identify
 from tests.support.merkle_reference import tree_from_rows
 
@@ -97,9 +105,23 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         assert int(response.headers["content-length"]) == len(response.content)
         assert "private" not in response.text
 
-    async def test_bare_query_rejected_at_registration(self) -> None:
-        from projection_kit.api import channel
+    async def test_http_factories_accept_only_stream_settings(self) -> None:
+        factories: tuple[Callable[..., object], ...] = (
+            partial(create_app, self.engine, Filter, self.authorize),
+            partial(
+                create_multiplex_app, [channel("tickets", self.engine, Filter, self.authorize)]
+            ),
+        )
+        for factory in factories:
+            register = partial(factory, identify=identify, signing_key=b"k" * 32)
+            with self.assertRaisesRegex(TypeError, "heartbeat"):
+                register(heartbeat=5)
+            for invalid in (None, {"heartbeat": 5}):
+                with self.assertRaisesRegex(TypeError, "StreamSettings"):
+                    register(timing=invalid)
+            register(timing=StreamSettings(heartbeat=5))
 
+    async def test_bare_query_rejected_at_registration(self) -> None:
         async def grant(principal: str, query: BaseModel) -> Scope:
             return grants()
 
@@ -516,6 +538,28 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
                     raise asyncio.CancelledError
             assert await owner.commit([edit("1", 1, "open")]) == 1
 
+    async def test_clean_exit_unlocks_before_socket_close(self) -> None:
+        """A delayed server disconnect must not block an immediate replacement."""
+        from sqlalchemy.ext.asyncio import AsyncConnection
+
+        close = AsyncConnection.close
+        marks: list[int] = []
+        retiring: AsyncConnection | None = None
+
+        async def check_release(conn: AsyncConnection) -> None:
+            try:
+                if conn is retiring:
+                    async with writer(Ticket, self.db, self.name) as replacement:
+                        marks.append(replacement.watermark)
+            finally:
+                await close(conn)
+
+        with patch.object(AsyncConnection, "close", check_release):
+            async with writer(Ticket, self.db, self.name) as owner:
+                await owner.commit([], 7)
+                retiring = owner._db
+        assert marks == [7]
+
     async def test_rebuilt_checkpoint_replaces_impossible_sequence(self) -> None:
         from projection_kit.recovery.bootstrap import prime
         from projection_kit.recovery.checkpoint import restore
@@ -786,9 +830,9 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
         """An edit during bootstrap reaches the reader and releases the old page."""
         from weakref import ref
 
+        from projection_kit.configuration.timing import StreamSettings
         from projection_kit.publication.live import SnapshotPage
         from projection_kit.recovery.delivery import DeliveryPlan
-        from projection_kit.timing import StreamSettings
 
         encoder = EventEncoder[Ticket](ResponseEnvelope[Ticket], "", True)
         async with asyncio.timeout(5), writer(Ticket, self.db, self.name) as owner:

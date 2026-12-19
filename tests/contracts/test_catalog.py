@@ -3,7 +3,7 @@ import unittest
 import pytest
 from pydantic import ValidationError
 
-from projection_kit.catalog import Catalog, FilterField
+from projection_kit.contracts.catalog import Catalog, FilterField
 
 
 @pytest.mark.unit

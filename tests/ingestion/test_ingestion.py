@@ -9,8 +9,8 @@ import pytest
 from pydantic import BaseModel
 
 from projection_kit import Row, Scope, Settings, SQLite, open_projection
-from projection_kit.errors import RevisionConflict, WriterUnavailable
-from projection_kit.ingestion import ChangeFeed, Revision
+from projection_kit.contracts.errors import RevisionConflict, WriterUnavailable
+from projection_kit.ingestion.feed import ChangeFeed, Revision
 
 
 class Build(BaseModel):

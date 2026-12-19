@@ -2,7 +2,6 @@
 
 import ast
 from graphlib import TopologicalSorter
-from importlib import import_module
 from importlib.util import resolve_name
 from pathlib import Path
 
@@ -90,32 +89,24 @@ DEPENDENCIES = {
 }
 
 
-def test_root_modules_only_forward_supported_imports() -> None:
-    """Each historical path must expose the owner's actual objects and declared names."""
-    for file in PACKAGE.glob("*.py"):
-        body = ast.parse(file.read_text()).body
-        if file.stem == "__init__":
-            assert not any(
-                isinstance(n, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) for n in body
-            )
+def test_package_layout_has_no_forwarders() -> None:
+    """Only the root provides an entry point. Every subpackage imports directly."""
+    assert {p.name for p in PACKAGE.glob("*.py")} == {"__init__.py"}
+    for path in PACKAGE.glob("*/__init__.py"):
+        source = ast.parse(path.read_text())
+        assert ast.get_docstring(source) and len(source.body) == 1, path
+    for path in PACKAGE.glob("*/*.py"):
+        if path.name == "__init__.py":
             continue
-        assert isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant), file
-        public = import_module(f"projection_kit.{file.stem}")
-        names = set()
-        for statement in body[1:]:
-            if isinstance(statement, ast.Assign):
-                assert [ast.unparse(name) for name in statement.targets] == ["__all__"]
-                assert ast.literal_eval(statement.value) == public.__all__
-                continue
-            assert isinstance(statement, ast.ImportFrom), file
-            assert statement.level == 1 and statement.module
-            assert statement.module.split(".")[0] in DEPENDENCIES
-            owner = import_module(f"projection_kit.{statement.module}")
-            for alias in statement.names:
-                assert alias.asname in (None, alias.name)
-                assert getattr(public, alias.name) is getattr(owner, alias.name)
-                names.add(alias.name)
-        assert names - {"__all__"} == set(public.__all__), file
+        body = ast.parse(path.read_text()).body
+        assert any(
+            isinstance(
+                n,
+                (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef, ast.TypeAlias, ast.AnnAssign),
+            )
+            or (isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) != "__all__")
+            for n in body
+        ), path
 
 
 def test_module_dependencies() -> None:

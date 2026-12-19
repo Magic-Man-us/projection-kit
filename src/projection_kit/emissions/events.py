@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field, SerializationInfo, field_serializer, mode
 from ..contracts.identity import same_value
 from ..contracts.models import Key, require_model, specialize
 
+__all__ = ["Emission", "Publish"]
+
 
 class Emission[T: BaseModel](
     BaseModel, frozen=True, extra="forbid", strict=True, json_schema_mode_override="validation"
@@ -91,7 +93,7 @@ def _selection(model: type[BaseModel]) -> None:
             raise ValueError(
                 f"{name}: patch validation aliases and serialization aliases must match field names"
             )
-        if field.exclude or getattr(field, "exclude_if", None) is not None:
+        if field.exclude or field.exclude_if is not None:
             raise ValueError("omit excluded fields from the emission model")
         if len(fields) > 1 and field.is_required():
             raise ValueError("multi-field patches need defaults for omitted fields")

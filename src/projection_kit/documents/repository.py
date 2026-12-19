@@ -44,6 +44,8 @@ with optional_dependency("documents", "sqlalchemy"):
     from sqlalchemy.exc import SQLAlchemyError
     from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+__all__ = ["DocumentRepository"]
+
 _key = TypeAdapter(Key)
 _checkpoints = TypeAdapter(dict[Key, Position])
 _metadata = MetaData()
@@ -70,36 +72,20 @@ _receipts = Table(
 _receipt_order = Index("pk_receipts_by_revision", _receipts.c.namespace, _receipts.c.first_revision)
 
 
-def _batch_identity[T: BaseModel](
-    batch: WriteRequest[T], *, legacy: bool = False
-) -> tuple[dict[str, Any], str]:
-    """Keep existing receipt digests, then allow distinct alias choices per mutation."""
+def _batch_identity[T: BaseModel](batch: WriteRequest[T]) -> tuple[dict[str, Any], str]:
+    """Encode the batch losslessly, allowing different alias choices per mutation."""
     try:
-        return validated_identity(batch, "documents", legacy=legacy)
+        return validated_identity(batch, "documents")
     except IdentityError:
         if len(batch.records) < 2:
             raise
         data = batch.model_dump(mode="json", round_trip=True, exclude={"records"})
-        data["records"] = [
-            validated_identity(record, "document", legacy=legacy)[0] for record in batch.records
-        ]
+        data["records"] = [validated_identity(record, "document")[0] for record in batch.records]
         encoded = encode_identity(data)
         # Check the complete contract too, including batch size and distinct keys.
         if not round_trips(batch, encoded):
             raise
         return data, encoded
-
-
-def _matches_legacy[T: BaseModel](batch: WriteRequest[T], digest: str) -> bool:
-    """Accept raw and partially normalized receipts only on a digest mismatch."""
-    original = batch.model_dump(mode="json", round_trip=True)
-    if identity_hash(encode_identity(original)) == digest:
-        return True
-    try:
-        _, previous = _batch_identity(batch, legacy=True)
-    except IdentityError:
-        return False
-    return identity_hash(previous) == digest
 
 
 class DocumentRepository[T: BaseModel]:
@@ -282,7 +268,7 @@ class DocumentRepository[T: BaseModel]:
 
         Raises:
             ValueError: The replacement is None. Use delete for removals.
-            RevisionConflict: A retained request ID refers to different records.
+            RevisionConflict: The retained digest differs from the canonical request digest.
             StorageError: The document transaction failed. Retry with the same ID if the outcome
                 is uncertain.
         """
@@ -301,7 +287,7 @@ class DocumentRepository[T: BaseModel]:
             A receipt for the tombstone, including its assigned revision.
 
         Raises:
-            RevisionConflict: A retained request ID refers to different records.
+            RevisionConflict: The retained digest differs from the canonical request digest.
             StorageError: The document transaction failed. Retry with the same ID if the outcome
                 is uncertain.
         """
@@ -324,13 +310,13 @@ class DocumentRepository[T: BaseModel]:
             batch: Ordered mutations with distinct keys and one stable request ID.
 
         Returns:
-            The request ID and inclusive revision range. An identical retry returns the
-            retained receipt without applying the batch again.
+            The request ID and inclusive revision range. A retry with the same canonical
+            digest returns the retained receipt without applying the batch again.
 
         Raises:
             ValueError: The batch is invalid or a document cannot round-trip as a supported JSON
                 object.
-            RevisionConflict: A retained request ID refers to different records.
+            RevisionConflict: The retained digest differs from the canonical request digest.
             StorageError: The document transaction failed. Retry with the same ID if the outcome
                 is uncertain.
         """
@@ -358,10 +344,10 @@ class DocumentRepository[T: BaseModel]:
                     )
                 ).first()
                 if prior is not None:
-                    # Release the counter before replaying any legacy serializers.
+                    # A retry must never consume another range of revisions.
                     await conn.rollback()
-                    if prior.digest != digest and not _matches_legacy(batch, prior.digest):
-                        raise RevisionConflict("request ID already used for another batch")
+                    if prior.digest != digest:
+                        raise RevisionConflict("request digest does not match the retained receipt")
                     return WriteReceipt(
                         request_id=batch.request_id,
                         first=prior.first_revision,

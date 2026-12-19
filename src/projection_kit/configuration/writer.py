@@ -7,6 +7,8 @@ from pydantic import Field, NonNegativeInt, PositiveInt, SecretStr
 from ..contracts.models import Contract, Key
 from . import defaults
 
+__all__ = ["PollSettings"]
+
 
 class PollSettings(Contract):
     """Control incremental scans and how much work a restart may repeat.
@@ -15,7 +17,8 @@ class PollSettings(Contract):
         interval: Minimum seconds between request starts, including page fetches.
         scan_interval: Minimum seconds between window starts after success.
             Omit to use request spacing alone. Continuations and retries do not wait for this schedule.
-        reconcile_seconds: Delay between membership sweeps for WindowPoller only.
+        reconcile_seconds: Seconds between membership sweeps for WindowPoller only.
+            Omit for daily sweeps. Incremental sources do not support sweeps.
         overlap_ms: Milliseconds to reread before the last completed window to
             catch late updates. Duplicate revisions are safe to replay.
         checkpoint_ms: Minimum elapsed window time in milliseconds between routine
@@ -32,6 +35,9 @@ class PollSettings(Contract):
         """Check source compatibility before acquiring storage or using a direct poller."""
         if self.reconcile_seconds is not None:
             raise ValueError("reconcile_seconds requires WindowPoller")
+
+
+DEFAULT_POLLING = PollSettings()
 
 
 class SQLite(Contract):
@@ -71,7 +77,7 @@ class Server(Contract):
 class _WriterOptions(Contract):
     """Writer controls that may safely be shared separately from storage credentials."""
 
-    polling: PollSettings = PollSettings()
+    polling: PollSettings = DEFAULT_POLLING
     capacity: PositiveInt = defaults.CAPACITY
     retention: PositiveInt = defaults.RETENTION
     chunk_size: PositiveInt = defaults.CHUNK_SIZE

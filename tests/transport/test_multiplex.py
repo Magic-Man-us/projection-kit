@@ -15,17 +15,18 @@ from starlette.types import Message
 from examples.multiple_sources import Product
 from examples.tickets import Ticket, edit
 from projection_kit import Observation, Row, Scope
-from projection_kit.api import channel, create_multiplex_app
-from projection_kit.client import ReplicaGroup, destination
-from projection_kit.engine import Engine
-from projection_kit.errors import ReplayError, WriterUnavailable
-from projection_kit.journal import Journal
-from projection_kit.models import Contract, Cursor, Frame
-from projection_kit.observability import AuditEvent
-from projection_kit.replica import Replica
-from projection_kit.timing import StreamSettings
+from projection_kit.configuration.timing import StreamSettings
+from projection_kit.contracts.errors import ReplayError, WriterUnavailable
+from projection_kit.contracts.models import Contract, Cursor, Frame
+from projection_kit.contracts.wire import ProjectedError, ProjectedResponse
+from projection_kit.observability.context import AuditEvent
+from projection_kit.publication.engine import Engine
+from projection_kit.replica.group import ReplicaGroup, destination
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
+from projection_kit.transport.api import create_multiplex_app
+from projection_kit.transport.channels import channel
 from projection_kit.transport.multiplex import merge
-from projection_kit.wire import ProjectedError, ProjectedResponse
 from tests.support.host import identify
 from tests.support.loopback import receive_once, serve
 from tests.support.merkle_reference import tree_from_rows
@@ -393,7 +394,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(replica.cursor)
 
     async def test_stale_delta_cannot_advertise_an_older_commit(self) -> None:
-        from projection_kit.models import Resume
+        from projection_kit.contracts.models import Resume
 
         replica = Replica(Ticket)
         self.addCleanup(replica.close)
@@ -452,7 +453,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             destination("products", Catalog(region="us"), products),
         )
 
-        self.assertNotIn("retry_channels", json.loads(group.request("legacy")))
+        self.assertNotIn("retry_channels", json.loads(group.request("initial")))
 
         async def fetch(rid: str) -> list[str]:
             response = await self.client.post(
@@ -705,7 +706,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((queue.resume.cursor.seq, products.resume.cursor.seq), (6, 2))
 
     async def test_snapshot_start_retires_outstanding_repair(self) -> None:
-        from projection_kit.models import Resume
+        from projection_kit.contracts.models import Resume
         from projection_kit.recovery.protocol import Offer, Patch
 
         replica = Replica(Ticket)

@@ -18,6 +18,7 @@ with optional_dependency(("postgresql", "mysql"), "sqlalchemy"):
     from sqlalchemy import (
         BigInteger,
         Column,
+        Connection,
         LargeBinary,
         MetaData,
         String,
@@ -33,6 +34,8 @@ with optional_dependency(("postgresql", "mysql"), "sqlalchemy"):
     from sqlalchemy.exc import SQLAlchemyError
     from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
     from sqlalchemy.pool import NullPool
+
+__all__ = ["database", "install"]
 
 logger = logging.getLogger(__name__)
 schema = MetaData()
@@ -108,29 +111,52 @@ def database(url: str, *, ca_file: str | None = None) -> AsyncEngine:
         )
 
 
+def _check_schema(conn: Connection, *, initialize: bool = False) -> None:
+    """Check the whole journal before issuing DDL or advancing a writer epoch.
+
+    MySQL may commit DDL independently. Never fill gaps in a partial installation
+    because missing tables can belong to a journal with committed progress.
+    """
+    inspector = inspect(conn)
+    names = list(schema.tables)
+    fields = inspector.get_multi_columns(filter_names=names)
+    if not fields:
+        if initialize:
+            schema.create_all(conn)
+            return
+        raise StorageError("Missing projection tables. Run install() before opening a writer.")
+    keys = inspector.get_multi_pk_constraint(filter_names=names)
+    for name, table in schema.tables.items():
+        columns = fields.get((None, name), [])
+        key = keys.get((None, name))
+        if (
+            key is None
+            or key["constrained_columns"] != table.primary_key.columns.keys()
+            or {col["name"] for col in columns} != set(table.columns.keys())
+            or any(
+                col["nullable"] != table.c[col["name"]].nullable
+                or col["type"].python_type is not table.c[col["name"]].type.python_type
+                for col in columns
+            )
+        ):
+            raise StorageError(
+                f"Unsupported database schema for {name}. Migrate offline or use a new database."
+            )
+
+
 async def install(db: AsyncEngine) -> None:
-    """Run once before starting workers. Use a separate migration identity if required.
+    """Create new projection tables or verify the current layout without changing it.
 
     Args:
-        db: Dedicated async engine with migration privileges.
+        db: Dedicated async engine with schema creation privileges.
 
     Raises:
-        StorageError: Schema installation failed. Inspect the chained database error before
-            starting a writer.
+        StorageError: Installation failed or the existing schema is incomplete or
+            incompatible. Migrate existing data offline before starting a writer.
     """
     try:
         async with db.begin() as conn:
-            await conn.run_sync(schema.create_all)
-            fields = await conn.run_sync(lambda sync: inspect(sync).get_columns(state.name))
-            if not any(col["name"] == "repair_v1" for col in fields):
-                await conn.execute(text("ALTER TABLE pk_state ADD COLUMN repair_v1 TEXT"))
-            kind = "BYTEA" if conn.dialect.name == "postgresql" else "BLOB"
-            columns = await conn.run_sync(
-                lambda sync: inspect(sync).get_multi_columns(filter_names=[rows.name, history.name])
-            )
-            for table, field in ((rows, "leaf_v1"), (history, "checksum_v1")):
-                if not any(column["name"] == field for column in columns[None, table.name]):
-                    await conn.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {field} {kind}"))
+            await conn.run_sync(_check_schema, initialize=True)
     except SQLAlchemyError as exc:
         raise StorageError("database schema installation failed") from exc
 
@@ -161,6 +187,23 @@ async def _lock_session(conn: AsyncConnection, space: str, wait: bool) -> int:
         await asyncio.sleep(defaults.OWNER_RETRY_SECONDS)
 
 
+async def _unlock_session(conn: AsyncConnection, space: str) -> None:
+    """Wait for the server to unlock a retired writer before closing its socket."""
+    if conn.closed or conn.invalidated or conn.in_transaction():
+        return
+    unlock = text(
+        "SELECT pg_advisory_unlock(hashtextextended(:space,981723))"
+        if conn.dialect.name == "postgresql"
+        else "SELECT RELEASE_LOCK(:space)"
+    )
+    try:
+        await conn.scalar(unlock, {"space": space})
+    except SQLAlchemyError:
+        # A lost session releases its lock on disconnect. The exit stack still
+        # closes the unpooled connection and preserves the caller's exception.
+        record(logger, logging.WARNING, "writer.unlock_failed", "Closing writer session")
+
+
 @dataclass(frozen=True, slots=True)
 class Lease:
     """Committed partition position and fencing token bound to one connection."""
@@ -188,7 +231,9 @@ async def acquire_lease(db: AsyncEngine, partition: str, *, wait: bool) -> Async
         try:
             conn = await stack.enter_async_context(db.connect())
             session = await _lock_session(conn, space, wait)
+            stack.push_async_callback(_unlock_session, conn, space)
             async with conn.begin():
+                await conn.run_sync(_check_schema)
                 rec = (
                     await conn.execute(
                         select(state).where(state.c.space == space).with_for_update()

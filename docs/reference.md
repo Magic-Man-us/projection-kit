@@ -6,7 +6,7 @@
 
 For ordinary publisher code, start with `open_projection`. On a subscriber, use `ProjectionClient.subscribe` and call `get`, `read` or `watch` on its repository. You only need the lower-level engine and storage interfaces when taking over their lifecycle or providing an adapter.
 
-The root exposes ten names. Use the documented module imports below for advanced features. Each public module declares its supported names in `__all__`. Wildcard imports can lose incidental helpers and third-party names. Existing named imports of the five HTTP envelopes still work through `projection_kit.api`. New clients should import them from `projection_kit.wire`.
+Use the ten root imports for the publisher. Additional tools come from their [owning modules](#public-imports). Each public name has one documented import path.
 
 The [embedded publisher](../README.md#embed-a-projection) uses five imports.
 
@@ -26,74 +26,78 @@ Five more names are available for specific needs.
 | Type a function that accepts a writer | `Projection` |
 | Handle operational failures at the application boundary | `ProjectionError` |
 
-Workspace clients use [`projection_kit.workspace`](workspace.md#subscribe-from-a-workspace) and [`projection_kit.query`](../src/projection_kit/query/compiler.py). Servers use [`projection_kit.api`](#one-http-contract). These imports keep optional HTTP dependencies out of the base install.
+For a workspace or HTTP service, import only what your process needs.
 
-For [shared configuration](configuration.md#configure-multiple-datasets), use `DatasetPlan` and `DatasetSettings` from `projection_kit.plans` with application-supplied values. The optional `projection_kit.environment` module provides `ProjectionPlan` for environment or YAML loading and `EnvironmentSettings` for one writer.
+```python
+from projection_kit.query.models import Predicate, View
+from projection_kit.transport.api import create_multiplex_app
+from projection_kit.transport.channels import channel
+from projection_kit.workspace.client import ProjectionClient
+from projection_kit.workspace.subscriptions import WorkspaceIdentity
+```
+
+For [shared configuration](configuration.md#configure-multiple-datasets), use `DatasetPlan` and `DatasetSettings` from `projection_kit.configuration.plans`. Optional environment and YAML loaders live in `projection_kit.configuration.environment`.
 
 ### Migrating existing imports
 
-**Package layout.** The [implementation map](#where-responsibilities-live) is for contributors. Applications can keep every import in the [supported list](#frozen-import-surface). For example, `projection_kit.engine.Projection` and the root `Projection` refer to the same class. The move preserves wire messages, SQLite filenames, existing journals, receipts and cursor formats. Module-specific [logger filters](observability.md) may need updating.
+**0.6.0 is a breaking release.** Install with Python 3.12+ and Pydantic 2.12 or newer within 2.x. Keep the ten root imports above. Replace flat module imports and subpackage imports using the table below. For example, replace `from projection_kit.workspace import ProjectionClient` with `from projection_kit.workspace.client import ProjectionClient`. Import `Engine` from `projection_kit.publication.engine` and `Projection` from the root.
 
-Code that imported internals should use the documented APIs. In particular, `_sync`, `_recovery`, `_sse`, `_defaults`, `batch` and `multiplex` were implementation details. The [component map](#where-responsibilities-live) links to their owners for debugging.
+- Pass `timing=StreamSettings(heartbeat=5)` to HTTP factories. For incremental and window pollers use `settings=PollSettings(interval=1, overlap_ms=5000)`. Convert overlap and checkpoint durations from seconds to milliseconds. Snapshot pollers still take `interval` directly.
+- Finish any [continued scan](ingestion.md#resume-a-paged-window) missing a lower bound with the current installation before upgrading. Catch-up and live cursors require both bounds.
+- Check [storage layouts](operations.md#upgrade-existing-storage) and [outbound queues](models-and-adapters.md#upgrade-a-postgresql-sender) before switching writers. Older layouts require a separate migration. Keep a backup for rollback.
+- Workspace filenames use the defining model module. An unchanged application model keeps its [existing replica](workspace.md#keep-a-stable-replica-across-restarts). A moved payload model synchronizes into a new file, leaving the original untouched.
+- [Document retries](workspace.md#write-a-batch) must match the stored canonical request digest. Investigate conflicts against the original receipt before attempting another write.
+- The HTTP wire format is unchanged. Update [module-specific logging filters](observability.md) if necessary.
 
-**Dataset plans.** Existing imports from `projection_kit.environment` still work. `ProjectionPlan` inherits the same validation as `DatasetPlan`. The workspace accepts either, and resolving constructor annotations requires only the client extra. The ten root imports are unchanged.
+## Public imports
 
-**Breaking change in 0.4.0.** The package root now exposes only the ten names above. The wildcard set is unchanged. Move explicit imports of the following 28 names to their defining modules before upgrading. These paths already work on 0.3.3, so migrate callers first. If necessary, roll back to the previous wheel while keeping the new imports. This cleanup changes no wire or database schema.
+Find the name in the second column and prefix its module with `projection_kit.`. Each row lists the names declared in that module’s `__all__`. The ten root imports are listed [above](#choosing-imports).
 
-For example, replace a root import of `Replica` with `from projection_kit.replica import Replica`. No dynamic fallback resolves retired names.
-
-[RequestSource](multiple-sources.md#reuse-an-existing-sdk) lives in `projection_kit.polling`. It is an optional adapter for an existing typed client.
-
-| Import from | Names | When needed |
-| --- | --- | --- |
-| `projection_kit.polling` | `PollSettings`, `Poller`, `Source`, `SnapshotPoller`, `SnapshotSource` | Tune polling or control scans directly |
-| `projection_kit.ingestion` | `ChangeFeed`, `ChangeSource`, `Revision` | Read committed revisions |
-| `projection_kit.registry` | `ProjectionRegistry` | Run several polling jobs |
-| `projection_kit.engine` | `Engine`, `SnapshotProjection` | Manage the engine directly or require snapshot support |
-| `projection_kit.journal` | `Journal` | Manage a SQLite journal directly |
-| `projection_kit.storage` | `Storage` | Supply a storage adapter |
-| `projection_kit.replica` | `Replica` | Apply frames manually |
-| `projection_kit.models` | `Snapshot`, `Change`, `Chunk`, `Cursor`, `Frame`, `Resume`, `Contracts` | Supply a full snapshot or handle low-level synchronization contracts |
-| `projection_kit.errors` | `PaginationError`, `ReplayError`, `RevisionConflict`, `StorageError`, `TransientSourceError`, `WorkspaceUnavailable`, `WriterUnavailable` | Handle specific failures |
-
-## Frozen import surface
-
-During stabilization the ten root imports above and the following module exports are fixed. Keep existing call signatures and wire shapes compatible. The installed-wheel tests compare each public module with this list. A deliberate change needs a separate compatibility review and migration notes.
-
-| Module under `projection_kit` | Supported names |
+| Module | Public names |
 | --- | --- |
-| `adapters` | `ModelAdapter` |
-| `api` | `Authorize`, `Channel`, `ErrorEnvelope`, `Identify`, `ProjectedError`, `ProjectedResponse`, `RequestEnvelope`, `ResponseEnvelope`, `channel`, `create_app`, `create_multiplex_app` |
-| `backend` | `SQLite`, `Server`, `Settings`, `open_projection` |
-| `catalog` | `Catalog`, `FilterField`, `Kind`, `LocalIndex`, `Operator` |
-| `client` | `ReplicaGroup`, `destination` |
-| `destinations` | `Destination`, `deliver` |
-| `documents` | `DocumentRepository`, `Mutation`, `PruneResult`, `RetentionPolicy`, `WriteReceipt`, `WriteRequest` |
-| `emissions` | `Emission`, `EmissionDestination`, `EmissionStatus`, `PostgreSQLDelivery`, `Publish` |
-| `engine` | `Checkpoint`, `Engine`, `Projection`, `SnapshotProjection` |
-| `environment` | `DatasetSettings`, `EnvironmentSettings`, `ProjectionPlan` |
-| `errors` | `PaginationError`, `ProjectionError`, `ReplayError`, `RevisionConflict`, `StorageError`, `TransientSourceError`, `WorkspaceUnavailable`, `WriterUnavailable` |
-| `ingestion` | `ChangeFeed`, `ChangeSource`, `Revision` |
-| `inventory` | `DatabaseSource`, `InventoryColumns`, `reserve_revisions`, `revision_counters` |
-| `journal` | `Journal` |
-| `models` | `Change`, `Chunk`, `Contract`, `Contracts`, `Cursor`, `Frame`, `Observation`, `Page`, `Resume`, `Row`, `Scope`, `Snapshot` |
-| `observability` | `AuditEvent`, `AuditSink`, `JsonFormatter`, `RequestContext`, `Telemetry`, `configure_logging`, `current_request`, `reporting`, `telemetry` |
-| `outbox` | `Outbox` |
-| `plans` | `DatasetPlan`, `DatasetSettings` |
-| `polling` | `PollSettings`, `Poller`, `PollingJob`, `RequestSource`, `RetryDelay`, `SnapshotPoller`, `SnapshotSource`, `Source`, `run_polling` |
-| `postgresql` | `PostgreSQLDestination` |
-| `query` | `Group`, `PagePosition`, `Predicate`, `View`, `compile_view`, `configure_indexes`, `explain`, `read` |
-| `registry` | `ProjectionRegistry` |
-| `replica` | `Replica` |
-| `sql` | `SqlProjection`, `database`, `install`, `writer` |
-| `storage` | `Storage` |
-| `timing` | `StreamSettings` |
-| `windows` | `Phase`, `Progress`, `WindowPage`, `WindowPoller`, `WindowSource` |
-| `wire` | `ErrorEnvelope`, `MultiRequest`, `ProjectedError`, `ProjectedResponse`, `RequestEnvelope`, `ResponseEnvelope`, `Selection` |
-| `workspace` | `LocalRepository`, `ProjectionClient`, `WorkspaceIdentity` |
-| `write_api` | `Writer`, `add_ingestion` |
-
-The [model adapter and destination interfaces](models-and-adapters.md) are opt-in additions. Existing imports, signatures and sync messages are unchanged. A PostgreSQL mirror requires its own table and checkpoint installation.
+| `configuration.environment` | `EnvironmentSettings`, `ProjectionPlan` |
+| `configuration.plans` | `DatasetPlan`, `DatasetSettings` |
+| `configuration.timing` | `StreamSettings` |
+| `configuration.writer` | `PollSettings` |
+| `contracts.adapters` | `ModelAdapter` |
+| `contracts.catalog` | `Catalog`, `FilterField`, `Kind`, `LocalIndex`, `Operator` |
+| `contracts.errors` | `PaginationError`, `ReplayError`, `RevisionConflict`, `StorageError`, `TransientSourceError`, `WorkspaceUnavailable`, `WriterUnavailable` |
+| `contracts.models` | `Change`, `Chunk`, `Contract`, `Contracts`, `Cursor`, `Frame`, `Resume`, `Snapshot` |
+| `contracts.sources` | `RetryDelay`, `Source` |
+| `contracts.wire` | `ErrorEnvelope`, `MultiRequest`, `ProjectedError`, `ProjectedResponse`, `RequestEnvelope`, `ResponseEnvelope`, `Selection` |
+| `destinations.delivery` | `Destination`, `deliver` |
+| `destinations.postgresql` | `PostgreSQLDestination` |
+| `documents.models` | `Mutation`, `PruneResult`, `RetentionPolicy`, `WriteReceipt`, `WriteRequest` |
+| `documents.repository` | `DocumentRepository` |
+| `emissions.delivery` | `EmissionDestination`, `EmissionStatus`, `PostgreSQLDelivery` |
+| `emissions.events` | `Emission`, `Publish` |
+| `emissions.outbox` | `Outbox` |
+| `ingestion.feed` | `ChangeFeed`, `ChangeSource`, `Revision` |
+| `ingestion.inventory` | `DatabaseSource`, `InventoryColumns`, `reserve_revisions`, `revision_counters` |
+| `ingestion.polling` | `Poller`, `RequestSource`, `SnapshotPoller`, `SnapshotSource` |
+| `ingestion.registry` | `ProjectionRegistry` |
+| `ingestion.scheduling` | `PollingJob`, `run_polling` |
+| `ingestion.windows` | `Phase`, `Progress`, `WindowPage`, `WindowPoller`, `WindowSource` |
+| `observability.context` | `AuditEvent`, `AuditSink`, `RequestContext`, `current_request` |
+| `observability.logs` | `JsonFormatter`, `configure_logging` |
+| `observability.reporting` | `reporting` |
+| `observability.signals` | `Telemetry`, `telemetry` |
+| `publication.engine` | `Engine` |
+| `publication.snapshots` | `Checkpoint`, `SnapshotProjection` |
+| `query.compiler` | `compile_view` |
+| `query.models` | `Group`, `PagePosition`, `Predicate`, `View` |
+| `query.sqlite` | `configure_indexes`, `explain`, `read` |
+| `replica.group` | `ReplicaGroup`, `destination` |
+| `replica.sqlite` | `Replica` |
+| `storage.base` | `Storage` |
+| `storage.journal` | `Journal` |
+| `storage.server` | `database`, `install` |
+| `storage.sql` | `SqlProjection`, `writer` |
+| `transport.api` | `Identify`, `create_app`, `create_multiplex_app` |
+| `transport.channels` | `Authorize`, `Channel`, `channel` |
+| `transport.write_api` | `Writer`, `add_ingestion` |
+| `workspace.client` | `LocalRepository`, `ProjectionClient` |
+| `workspace.subscriptions` | `WorkspaceIdentity` |
 
 ## Callback types and shared values
 
@@ -101,13 +105,13 @@ Python help for a type alias can show the interpreter's generic description. The
 
 | Name | How to use it |
 | --- | --- |
-| `api.Identify` | Accept a FastAPI `Request` and asynchronously return the verified principal or `None` to deny access. |
-| `catalog.Kind` | Declare the stored scalar as `string`, `number` or `boolean`. Mixed values require an explicit choice. |
-| `catalog.Operator` | Select permitted comparisons for a catalog field. Use `contains` on strings, `in` for a tuple of choices and `is_null` without an operand. |
-| `emissions.Publish` | Await delivery of one selected event. Return `None` only after acceptance. Handle retries idempotently. |
-| `observability.AuditSink` | Accept one restricted audit event synchronously. Keep the callback short and send it only to an authorized destination. |
-| `polling.RetryDelay` | Accept the exception and a one-based attempt number. Return a positive finite delay in seconds or `None` to stop. |
-| `inventory.revision_counters` | Initialize the SQLAlchemy table with one counter per partition. Reserve revisions inside the same transaction as the [source writes](ingestion.md). |
+| `transport.api.Identify` | Accept a FastAPI `Request` and asynchronously return the verified principal or `None` to deny access. |
+| `contracts.catalog.Kind` | Declare the stored scalar as `string`, `number` or `boolean`. Mixed values require an explicit choice. |
+| `contracts.catalog.Operator` | Select permitted comparisons for a catalog field. Use `contains` on strings, `in` for a tuple of choices and `is_null` without an operand. |
+| `emissions.events.Publish` | Await delivery of one selected event. Return `None` only after acceptance. Handle retries idempotently. |
+| `observability.context.AuditSink` | Accept one restricted audit event synchronously. Keep the callback short and send it only to an authorized destination. |
+| `contracts.sources.RetryDelay` | Accept the exception and a one-based attempt number. Return a positive finite delay in seconds or `None` to stop. |
+| `ingestion.inventory.revision_counters` | Initialize the SQLAlchemy table with one counter per partition. Reserve revisions inside the same transaction as the [source writes](ingestion.md). |
 
 ## Read projection progress
 
@@ -117,12 +121,14 @@ The replay buffer is internal. Callers that previously inspected `engine.ring.he
 
 ## Poll a source with durable page cursors
 
-Use `projection_kit.windows.WindowPoller` when a source needs a created-time backfill, updated-time catch-up and periodic verification of missing records. Keep the ordinary `Poller` for complete observations with a single engine watermark.
+Use `projection_kit.ingestion.windows.WindowPoller` when a source needs a created-time backfill, updated-time catch-up and periodic verification of missing records. Keep the ordinary `Poller` for complete observations with a single engine watermark.
 
 ```python
-from projection_kit.windows import WindowPoller
+from projection_kit.configuration.writer import PollSettings
+from projection_kit.ingestion.windows import WindowPoller
 
-job = WindowPoller(adapter, saved_progress, overlap_seconds=5, reconcile_seconds=86400)
+policy = PollSettings(overlap_ms=5000, reconcile_seconds=86400)
+job = WindowPoller(adapter, saved_progress, settings=policy)
 await job.scan()  # One cycle. Use await job.run() for continuous polling.
 ```
 
@@ -134,7 +140,7 @@ Use `scan()` for a paced page plus any due reconciliation work. For manual sched
 
 Supply timezone-aware cutoffs. The poller converts them and restored progress to UTC before comparing bounds or subtracting overlap. A five-second overlap always spans five elapsed seconds, including during daylight saving transitions. Overlap stops at the earliest representable UTC datetime. A naive cutoff raises `ValueError` before any fetch.
 
-The initial scan has only an upper bound. Subsequent scans use both bounds. The checkpoint pins both bounds across pages. After a restart, a changed overlap applies to the next window. Older checkpoints without a lower bound use the configured overlap, so retain the previous setting through the first resumed window. A sweep has neither bound and tracks a set of local keys in memory. It interleaves one inventory page or one point verification with each live scan. Only the adapter can confirm removal. A restart discards the in-memory sweep and schedules another after the configured interval.
+The initial scan has only an upper bound. Subsequent scans use both bounds. The checkpoint pins both bounds across pages. After a restart, a changed overlap applies to the next window. A continued catch-up or live scan requires a saved lower bound. A sweep has neither bound and tracks a set of local keys in memory. It interleaves one inventory page or one point verification with each live scan. Only the adapter can confirm removal. A restart discards the in-memory sweep and schedules another after the configured interval.
 
 The job shares the kit's pacing and retry loop. Enforce provider limits on physical requests separately, including internal retries. Run one owner per inventory. [Tests](../tests/ingestion/test_windows.py) cover failed persistence, restart, token cycles and missing keys.
 
@@ -154,15 +160,15 @@ Use the [wheel installation command](getting-started.md#install-outside-the-repo
 
 | Task | Extras | Entry point |
 | --- | --- | --- |
-| Publish to SQLite, query a replica or use wire models | Omit brackets | `open_projection`, `query.read`, `wire` |
-| Subscribe to a host | `[client]` | `workspace.ProjectionClient` |
-| Serve channels with FastAPI and Uvicorn | `[http]` | `api.create_multiplex_app` |
-| Use a PostgreSQL or MySQL writer | `[postgresql]` or `[mysql]` | `sql` |
-| Serve HTTP with both SQL drivers | `[server]` | `api`, `sql` |
-| Read or write a SQLite inventory | `[documents]` | `inventory`, `documents.DocumentRepository` |
-| Expose document writes over HTTP | `[http,documents]` | `write_api.add_ingestion` |
-| Load environment or YAML settings | `[settings]` | `environment` |
-| Export metrics and traces | `[telemetry]` | `observability.reporting` |
+| Publish to SQLite, query a replica or use wire models | Omit brackets | `open_projection`, `query.sqlite.read`, `contracts.wire` |
+| Subscribe to a host | `[client]` | `workspace.client.ProjectionClient` |
+| Serve channels with FastAPI and Uvicorn | `[http]` | `transport.api.create_multiplex_app` |
+| Use a PostgreSQL or MySQL writer | `[postgresql]` or `[mysql]` | `storage.sql` |
+| Serve HTTP with both SQL drivers | `[server]` | `transport.api`, `storage.sql` |
+| Read or write a SQLite inventory | `[documents]` | `ingestion.inventory`, `documents.repository.DocumentRepository` |
+| Expose document writes over HTTP | `[http,documents]` | `transport.write_api.add_ingestion` |
+| Load environment or YAML settings | `[settings]` | `configuration.environment` |
+| Export metrics and traces | `[telemetry]` | `observability.reporting.reporting` |
 
 Entry points are relative to `projection_kit`. Combine extras as needed. For example, `[http,postgresql]` serves channels without installing the MySQL driver.
 
@@ -174,11 +180,11 @@ Use [ProjectionClient](workspace.md#subscribe-from-a-workspace) to subscribe onc
 
 With the [example service](getting-started.md#run-two-processes) running, open [Swagger UI](http://127.0.0.1:8000/docs) to explore requests or [ReDoc](http://127.0.0.1:8000/redoc) to browse schemas. FastAPI builds both from [OpenAPI JSON](http://127.0.0.1:8000/openapi.json) for the channels and Pydantic models registered on **that host**. The HTML pages load external browser assets by default. The raw schema works without those assets. Use the authenticated curl command below with `live=false` for a finite stream. Inspect live delivery with the workspace client.
 
-For Python signatures and parameter help, run `python -m pydoc projection_kit.workspace.ProjectionClient.subscribe` with the client extra installed. To generate local HTML, run `python -m pydoc -w projection_kit.workspace` in a writable directory. Editor hovers use the same docstrings. This repository uses Markdown for workflows and has no Sphinx build. Sphinx autodoc can import Python docstrings in a separate documentation site.
+For Python signatures and parameter help, run `python -m pydoc projection_kit.workspace.client.ProjectionClient.subscribe` with the client extra installed. To generate local HTML, run `python -m pydoc -w projection_kit.workspace.client` in a writable directory. Editor hovers use the same docstrings. This repository uses Markdown for workflows and has no Sphinx build. Sphinx autodoc can import Python docstrings in a separate documentation site.
 
 ## One HTTP contract
 
-Import envelopes from `projection_kit.wire` with the base package. For example, use `from projection_kit.wire import ResponseEnvelope`. Hosts use `projection_kit.api`, which also re-exports the envelopes.
+Import envelopes from `projection_kit.contracts.wire` with the base package. For example, use `from projection_kit.contracts.wire import ResponseEnvelope`. Hosts build routes with `projection_kit.transport.api`.
 
 Applications provide a Pydantic query Q, projected value T and an async authorization function that maps a host-verified principal and query to an authorized Scope or None. The [HTTP adapter](../src/projection_kit/transport/api.py) specializes the concrete OpenAPI models. The only projection route is POST /v1/sync. Use [create_multiplex_app](multiple-sources.md#one-connection-for-multiple-projections) to synchronize several projections over one SSE response with independent receipts. Writes enter through the trusted poller or engine.commit. No caller may submit reader grants through HTTP.
 
@@ -200,7 +206,7 @@ curl -N -H "Authorization: Bearer $PROJECTION_TOKEN" -H "Content-Type: applicati
   -d '{"request_id":"q1","subscriptions":[{"projection":"tickets","data":{"team":"payments"}}],"live":false}' http://127.0.0.1:8000/v1/sync
 ```
 
-Use a streaming POST client, such as fetch, that can carry an authorization header. For the named demo channel, parse each projection data line with `ProjectedResponse[Ticket].model_validate_json` from `projection_kit.wire`. Flat `create_app` requests use `ResponseEnvelope[Ticket]`. Pass replica.apply(message.data, resume=message.resume). Send replica.resume on reconnect. The receipt is signed over the sequence and scope binding. The client must persist it with the corresponding rows.
+Use a streaming POST client, such as fetch, that can carry an authorization header. For the named demo channel, parse each projection data line with `ProjectedResponse[Ticket].model_validate_json` from `projection_kit.contracts.wire`. Flat `create_app` requests use `ResponseEnvelope[Ticket]`. Pass replica.apply(message.data, resume=message.resume). Send replica.resume on reconnect. The receipt is signed over the sequence and scope binding. The client must persist it with the corresponding rows.
 
 401 means reauthenticate. On a 409 invalid_cursor or an access_changed event, stop the old stream, hide stale data, clear the replica, reauthorize and bootstrap. Never reuse a partially staged snapshot across streams. Authorization is rechecked before each frame, including quiet heartbeats. The application owns up-to-date permission lookup and revocation policy. Avoid a remote identity call per frame by checking locally refreshed grants.
 
@@ -272,7 +278,7 @@ comparison when required. Never equate two missing digests.
 
 ## Where responsibilities live
 
-Start with the operation you want to change. The package root exposes the [ten entry points](#choosing-imports) and keeps older public module paths available through direct imports. Implementation code lives under the directories below. Each directory has a matching test group.
+Start with the operation you want to change. The package root exposes the [ten entry points](#choosing-imports) for publishers. Import advanced features directly from their [defining modules](#public-imports). Each directory has a matching test group.
 
 ### Follow a write and a reconnect
 

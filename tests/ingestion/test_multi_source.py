@@ -12,13 +12,15 @@ from pydantic import BaseModel, ValidationError, ValidationInfo, model_validator
 from examples.multiple_sources import Impact, Product, demo
 from examples.tickets import Fixture, Ticket, edit
 from projection_kit import Observation, Page, Row, Scope
-from projection_kit.engine import Engine
-from projection_kit.errors import RevisionConflict, TransientSourceError
-from projection_kit.journal import Journal
-from projection_kit.models import Snapshot
-from projection_kit.polling import Poller, PollingJob, RequestSource, SnapshotPoller
-from projection_kit.registry import ProjectionRegistry
-from projection_kit.replica import Replica
+from projection_kit.configuration.writer import PollSettings
+from projection_kit.contracts.errors import RevisionConflict, TransientSourceError
+from projection_kit.contracts.models import Snapshot
+from projection_kit.ingestion.polling import Poller, RequestSource, SnapshotPoller
+from projection_kit.ingestion.registry import ProjectionRegistry
+from projection_kit.ingestion.scheduling import PollingJob
+from projection_kit.publication.engine import Engine
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
 
 
 def snapshot(revision: int, *keys: str) -> Snapshot[Ticket]:
@@ -279,7 +281,7 @@ class MultiSourceTests(unittest.IsolatedAsyncioTestCase):
             page=page,
         )
         with closing(Journal(Item)) as journal:
-            poller = Poller(Engine(journal), source, interval=0.001)
+            poller = Poller(Engine(journal), source, settings=PollSettings(interval=0.001))
             with self.assertRaises(TimeoutError):
                 await poller.scan()
             self.assertEqual(poller.engine.watermark, 0)
@@ -340,7 +342,7 @@ class MultiSourceTests(unittest.IsolatedAsyncioTestCase):
             page=page,
         )
         with closing(Journal(Product)) as journal:
-            poller = Poller(Engine(journal), source, interval=0.001)
+            poller = Poller(Engine(journal), source, settings=PollSettings(interval=0.001))
             with self.assertRaises(ValidationError):
                 await poller.scan()
             self.assertEqual(poller.engine.watermark, 0)
@@ -439,7 +441,7 @@ class MultiSourceTests(unittest.IsolatedAsyncioTestCase):
         healthy = Fixture()
         with closing(Journal(Ticket)) as a, closing(Journal(Ticket)) as b:
             registry = ProjectionRegistry()
-            poll = Poller(Engine(a), healthy, interval=0.002)
+            poll = Poller(Engine(a), healthy, settings=PollSettings(interval=0.002))
             registry.register("healthy", poll)
             registry.register("broken", SnapshotPoller(Engine(b), broken))
             with self.assertRaises(ValueError):

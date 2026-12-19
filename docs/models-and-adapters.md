@@ -15,7 +15,7 @@ Start with the [working ticket demo](getting-started.md#install-outside-the-repo
 Add this below `edit()`. If your SDK already supplies a typed record, use it in place of `SourceTicket`.
 
 ```python
-from projection_kit.adapters import ModelAdapter
+from projection_kit.contracts.adapters import ModelAdapter
 
 
 class SourceTicket(BaseModel):
@@ -44,7 +44,7 @@ Source adapters and PostgreSQL reports use the same mapper. Exact model instance
 
 - **Matching names** — A field called `status` reads `source.status`. Defaults apply when there is no matching input.
 - **Aliases** — With `alias="displayStatus"`, the mapper prefers `source.displayStatus` and falls back to `source.status`. Use `serialization_alias` if only the output name changes.
-- **Multiple spellings** — Include the Python field name in `validation_alias=AliasChoices("displayStatus", "status")` so stored JSON also validates on Pydantic 2.10.
+- **Multiple spellings** — Include the Python field name in `validation_alias=AliasChoices("displayStatus", "status")` when stored JSON may contain either spelling.
 
 ### Where does the revision come from?
 
@@ -157,9 +157,9 @@ from sqlalchemy import Table
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from projection_kit import Projection, Scope
-from projection_kit.destinations import deliver
-from projection_kit.models import Cursor
-from projection_kit.postgresql import PostgreSQLDestination
+from projection_kit.contracts.models import Cursor
+from projection_kit.destinations.delivery import deliver
+from projection_kit.destinations.postgresql import PostgreSQLDestination
 
 
 class Report(BaseModel, frozen=True, extra="forbid"):
@@ -209,7 +209,8 @@ The optional PostgreSQL sender and its SQL template ship in the package. Install
 Use a dedicated report for this managed destination. The host creates the report table and owns its database engine. Choose a stable receiver name unique in the schema. The queue is named `<destination>_outbox`. Each column must match the Pydantic field name. Validation and serialization aliases that remap columns are rejected.
 
 ```python
-from projection_kit.emissions import EmissionDestination, PostgreSQLDelivery, Publish
+from projection_kit.emissions.delivery import EmissionDestination, PostgreSQLDelivery
+from projection_kit.emissions.events import Publish
 
 
 def ticket_destination(
@@ -223,10 +224,10 @@ def ticket_destination(
     )
 ```
 
-1. Create `destination = ticket_destination(db, table, bridge.publish)`. Run `await destination.install()` in a migration with workers stopped. Repeat installation when upgrading the trigger or acknowledgement metadata. Existing pending IDs and retry delays survive. Choose the initial state below before registering a destination.
+1. Create `destination = ticket_destination(db, table, bridge.publish)`. Run `await destination.install()` in a migration with workers stopped. Reinstalling a matching queue refreshes its trigger and preserves pending IDs and retry delays. See [upgrading a sender](#upgrade-a-postgresql-sender) for older queues. Choose the initial state below before registering a destination.
 2. Run `await deliver(writer, scope, destination, live=True)`. The kit catches up before sending, then supervises the mirror and sender together. Cancelling the parent stops both. An independently cancelled child stops its sibling and reports failure. Stop and await the task before changing grants. Check current authorization at the receiving boundary.
 3. For a finite run, omit `live=True`. This stages changes and attempts due deliveries until none are ready. The returned cursor confirms staging only. Read `await destination.status()` to see deferred retries. Resume with the same table and destination.
-4. To share one report among multiple receivers, use one existing PostgreSQL mirror with separate `projection_kit.outbox.Outbox` instances. Install each queue in a migration transaction, catch up the mirror, then supervise one live mirror and one `forward(publish)` per queue. Never run multiple managed mirrors on the same table.
+4. To share one report among multiple receivers, use one existing PostgreSQL mirror with separate `projection_kit.emissions.outbox.Outbox` instances. Install each queue in a migration transaction, catch up the mirror, then supervise one live mirror and one `forward(publish)` per queue. Never run multiple managed mirrors on the same table.
 
 ### Initialize a receiver
 
@@ -263,13 +264,21 @@ class Changes(BaseModel, frozen=True, extra="forbid", strict=True):
 
 An insert includes every selected field. After acknowledgement, changing only the assignee to null sends `{"assignee":null}`. When consuming in Python, use `update.changes.model_fields_set` to distinguish omission from clearing. Nested columns replace their entire value. The mirror and trigger compare stored JSONB text to distinguish nested `1` from `1.0`. PostgreSQL may normalize inputs before storage. No timer is needed. A field changed back before delivery keeps its latest value because a previous attempt may already have reached the receiver. Changes during a send can repeat fields in a newer delivery. Apply patches idempotently.
 
-**Upgrade earlier ticket examples.** Stop both workers and back up the reporting schema. Keep `destination="ticket"`. In the same migration transaction, set the search path to the original trusted schema, run [upgrade_ticket_outbox.sql](../examples/upgrade_ticket_outbox.sql) and call `await outbox.install(conn)` on the same transaction. This retires the old trigger and preserves pending IDs and retry times. For the original flag-only receiver, move `is_open` under `changes`. Roll back the transaction if setup fails.
+### Upgrade a PostgreSQL sender
+
+Reuse a complete 0.5.2 queue with the same destination, report table, selected columns and delivery sequence. The sender requires the `last_ack` column and a matching, non-null `wire_projection` in `pk_emission_targets`. The projection name defaults to the report table name. Installation no longer alters incomplete tables or adopts an unregistered queue.
+
+For an older or incomplete installation, including a copied ticket example, use the following procedure.
+
+1. Pause writes to the report and drain pending deliveries with the existing sender. Include deferred retries. Confirm the queue is empty, stop the sender and back up the reporting schema.
+2. Migrate the schema offline or install a separate current report and queue under a new destination. If the metadata table itself is incomplete, use a fresh schema for the new installation. Preserve the original delivery sequence when keeping an existing destination.
+3. Check the receiver’s event format before forwarding. Version 1 identifies records with `record_id` and sends selected fields under `changes`. Reconcile the receiver with the authorized report or [seed an empty receiver](#initialize-a-receiver). Start one sender for the chosen queue.
 
 **Schema changes.** Stop workers before renaming or dropping selected columns. Use a fresh destination for a new selection and retire the old trigger in your migration. Reconcile existing receiver state before forwarding. Unchanged rows do not fire triggers. A trigger failure rolls back the mirror transaction and checkpoint. Permanent sender errors stop the paired workers in this example. Run them separately from the workspace service.
 
 ## Use another destination
 
-Implement `Destination[Ticket]` from `projection_kit.destinations`. Return the saved cursor or `None` from `checkpoint()`. In `transaction(previous, through, *, replace)`, check the expected cursor and yield an async frame writer. Stage complete rows and removals in order. On replacement, reconcile all keys across all chunks. Commit the resulting state and `through` together on successful exit, including empty changes. Roll back on failure or cancellation.
+Implement `Destination[Ticket]` from `projection_kit.destinations.delivery`. Return the saved cursor or `None` from `checkpoint()`. In `transaction(previous, through, *, replace)`, check the expected cursor and yield an async frame writer. Stage complete rows and removals in order. On replacement, reconcile all keys across all chunks. Commit the resulting state and `through` together on successful exit, including empty changes. Roll back on failure or cancellation.
 
 For a remote API that cannot commit progress and writes together, first stage both in a transactional outbox. Let a separate sender retry with stable idempotency keys. The cursor then confirms staging only.
 
@@ -281,8 +290,9 @@ Use the base package for an in-process consumer that can rebuild on restart. The
 
 ```python
 from pydantic import BaseModel
-from projection_kit.destinations import deliver
-from projection_kit.emissions import Emission, EmissionDestination
+from projection_kit.destinations.delivery import deliver
+from projection_kit.emissions.delivery import EmissionDestination
+from projection_kit.emissions.events import Emission
 
 
 class TicketPatch(BaseModel, frozen=True, strict=True, extra="forbid"):
@@ -308,5 +318,3 @@ For matching names, use `EmissionDestination.from_model(Ticket, include={"status
 Use `event.is_removal`, `event.changed_fields` and `event.changed("status")` to inspect the patch. Serialize the entire event to preserve omitted fields. `Emission[TicketPatch].model_json_schema(mode="serialization")` exposes the patch contract to SDK generators.
 
 Inspect `(await destination.status()).model_dump(mode="json")` for the worker state, delivery mode, checkpoint and counts. Direct pending counts an in-flight or uncertain send. Durable pending includes deferred rows and retrying counts keys with backoff. The last acknowledged ID records a single success. It cannot prove earlier IDs succeeded. A failed worker needs supervision. A stopped worker with a backlog needs another run.
-
-**Migration from the copied example.** Replace imports from `examples.outbound` with `projection_kit.emissions` for `Emission` and `Publish`, and `projection_kit.outbox` for `Outbox`. Update consumers before switching senders. Version 1 uses `record_id` in place of `id` and adds `schema_version`, `event_type` and `projection`. The durable projection name defaults to the report table name. The queue binds that name at installation. Use a fresh destination for a renamed projection. Set the same name explicitly for direct use. Keep the installed queue, destination and sequence to preserve pending work. Rerun installation with workers stopped. Reconcile possible past alias swaps and missed JSON numeric changes such as `1` becoming `1.0`. Each destination has its own delivery IDs.

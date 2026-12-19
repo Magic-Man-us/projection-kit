@@ -5,7 +5,8 @@ from operator import itemgetter
 
 from pydantic import BaseModel
 
-from projection_kit.engine import Projection
+from projection_kit import Projection, Row, Scope
+from projection_kit.contracts.models import Frame
 from projection_kit.merkle.fingerprint import fingerprint
 from projection_kit.merkle.tree import (
     Branch,
@@ -19,9 +20,8 @@ from projection_kit.merkle.tree import (
     tree,
     update_tree,
 )
-from projection_kit.models import Frame, Row, Scope
 from projection_kit.recovery.protocol import Tree, repair_digest
-from projection_kit.replica import Replica
+from projection_kit.replica.sqlite import Replica
 from projection_kit.synchronization.visibility import visibility_key
 
 SCOPE = Scope(reader="a", tenant_id="test", policy_version="1", topics=frozenset({"payments"}))

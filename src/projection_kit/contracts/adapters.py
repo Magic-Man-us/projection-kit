@@ -4,7 +4,7 @@ from collections.abc import Callable, Set
 from dataclasses import dataclass
 from typing import cast, overload
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from .models import Observation, Row, copy_data, require_model, specialize
 
@@ -20,16 +20,9 @@ class _Attributes:
     """
 
     __record: BaseModel
-    __fallback: dict[str, str]
 
     def __getattr__(self, name: str) -> object:
-        try:
-            value = getattr(self.__record, name)
-        except AttributeError:
-            if name not in self.__fallback:
-                raise
-            value = getattr(self.__record, self.__fallback[name])
-        return copy_data(value)
+        return copy_data(getattr(self.__record, name))
 
 
 def project_value[S: BaseModel, T: BaseModel](
@@ -40,17 +33,8 @@ def project_value[S: BaseModel, T: BaseModel](
         value = transform(source)
     elif type(source) is target:
         return cast(T, source)
-    elif "validate_by_name" in ConfigDict.__annotations__:
-        attributes = _Attributes(source, {})
-        value = target.model_validate(attributes, from_attributes=True, by_name=True)
     else:
-        # Pydantic 2.10 lacks the per-call by_name option.
-        aliases = {
-            alias: name
-            for name, field in target.model_fields.items()
-            if isinstance(alias := field.validation_alias, str)
-        }
-        value = target.model_validate(_Attributes(source, aliases), from_attributes=True)
+        value = target.model_validate(_Attributes(source), from_attributes=True, by_name=True)
     if type(value) is not target:
         raise TypeError("transform must return the declared target model")
     return value

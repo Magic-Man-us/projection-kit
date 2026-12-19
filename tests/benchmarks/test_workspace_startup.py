@@ -11,10 +11,12 @@ import pytest
 
 from examples.tickets import Ticket, edit
 from projection_kit import Scope
-from projection_kit.api import channel, create_multiplex_app
-from projection_kit.query import View
-from projection_kit.sql import database, install, writer
-from projection_kit.workspace import ProjectionClient
+from projection_kit.query.models import View
+from projection_kit.storage.server import database, install
+from projection_kit.storage.sql import writer
+from projection_kit.transport.api import create_multiplex_app
+from projection_kit.transport.channels import channel
+from projection_kit.workspace.client import ProjectionClient
 from tests.support.host import identify
 from tests.support.loopback import serve
 from tests.support.workspace import Selection

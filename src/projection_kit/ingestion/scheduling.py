@@ -15,6 +15,8 @@ from ..contracts.sources import RetryDelay
 from ..observability.logs import failure, record
 from ..observability.signals import telemetry
 
+__all__ = ["PollingJob", "run_polling"]
+
 logger = logging.getLogger(__name__)
 
 

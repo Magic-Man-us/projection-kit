@@ -12,15 +12,14 @@ import pytest
 from pydantic import BaseModel, field_serializer
 
 from projection_kit import Observation, Row, Scope
-from projection_kit.api import channel
-from projection_kit.engine import Engine
-from projection_kit.journal import Journal
-from projection_kit.observability import RequestContext
+from projection_kit.configuration.timing import StreamSettings
+from projection_kit.contracts.wire import ErrorEnvelope, ProjectedResponse
+from projection_kit.observability.context import RequestContext
 from projection_kit.observability.middleware import Exchange
+from projection_kit.publication.engine import Engine
+from projection_kit.storage.journal import Journal
 from projection_kit.synchronization.receipts import sign
-from projection_kit.timing import StreamSettings
-from projection_kit.transport.channels import Delivery
-from projection_kit.wire import ErrorEnvelope, ProjectedResponse
+from projection_kit.transport.channels import Delivery, channel
 
 
 class Item(BaseModel):

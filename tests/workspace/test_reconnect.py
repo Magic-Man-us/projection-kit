@@ -13,15 +13,15 @@ from pydantic import BaseModel, model_validator
 
 from examples.tickets import Ticket, edit
 from projection_kit import ProjectionError
-from projection_kit.catalog import LocalIndex
-from projection_kit.client import ReplicaGroup
-from projection_kit.models import Chunk, Contract, Cursor, Frame, Resume
-from projection_kit.observability import Telemetry, telemetry
-from projection_kit.query import Predicate, View
+from projection_kit.contracts.catalog import LocalIndex
+from projection_kit.contracts.models import Chunk, Contract, Cursor, Frame, Resume
+from projection_kit.contracts.wire import ProjectedResponse
+from projection_kit.observability.signals import Telemetry, telemetry
+from projection_kit.query.models import Predicate, View
 from projection_kit.query.sqlite import apply_indexes
-from projection_kit.replica import Replica
-from projection_kit.wire import ProjectedResponse
-from projection_kit.workspace import ProjectionClient
+from projection_kit.replica.group import ReplicaGroup
+from projection_kit.replica.sqlite import Replica
+from projection_kit.workspace.client import ProjectionClient
 
 pytestmark = pytest.mark.integration
 
@@ -278,7 +278,8 @@ def test_denial_survives_immediate_close(tmp_path: Path, status: int, hook: bool
 def test_untyped_identity_explains_sync_validation(tmp_path: Path, raise_in_hook: bool) -> None:
     """An omitted FastAPI Request annotation becomes a required query parameter."""
     from projection_kit import Scope, open_projection
-    from projection_kit.api import channel, create_multiplex_app
+    from projection_kit.transport.api import create_multiplex_app
+    from projection_kit.transport.channels import channel
 
     async def identify(request):  # type: ignore[no-untyped-def]
         return "reader"

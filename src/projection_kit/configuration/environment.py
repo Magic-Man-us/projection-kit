@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from ..contracts.errors import optional_dependency
-from .plans import DatasetPlan, DatasetSettings
+from .plans import DatasetPlan
 from .writer import Settings
 
 with optional_dependency("settings", "pydantic_settings"):
@@ -14,7 +14,7 @@ with optional_dependency("settings", "pydantic_settings"):
         YamlConfigSettingsSource,
     )
 
-__all__ = ["DatasetSettings", "EnvironmentSettings", "ProjectionPlan"]
+__all__ = ["EnvironmentSettings", "ProjectionPlan"]
 
 
 class EnvironmentSettings(BaseSettings, Settings):

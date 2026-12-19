@@ -11,12 +11,13 @@ from examples.load import main, verify
 from examples.load_metrics import Latency
 from examples.tickets import Ticket, edit
 from projection_kit import Row, Scope
-from projection_kit.catalog import Catalog
-from projection_kit.engine import Engine
-from projection_kit.journal import Journal
-from projection_kit.models import Cursor, Frame
-from projection_kit.query import View, configure_indexes
-from projection_kit.replica import Replica
+from projection_kit.contracts.catalog import Catalog
+from projection_kit.contracts.models import Cursor, Frame
+from projection_kit.publication.engine import Engine
+from projection_kit.query.models import View
+from projection_kit.query.sqlite import configure_indexes
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
 from tests.support.workspace import Selection, session
 
 
