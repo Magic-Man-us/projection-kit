@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "projection-kit"
-version = "0.6.0"
+version = "0.7.0"
 description = "Keep local SQLite copies of authorized Pydantic records in sync across disconnects"
 requires-python = ">=3.12"
 dependencies = ["pydantic>=2.12,<3", "opentelemetry-api>=1.30,<2"]

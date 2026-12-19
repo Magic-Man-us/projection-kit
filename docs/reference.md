@@ -38,7 +38,9 @@ from projection_kit.workspace.subscriptions import WorkspaceIdentity
 
 For [shared configuration](configuration.md#configure-multiple-datasets), use `DatasetPlan` and `DatasetSettings` from `projection_kit.configuration.plans`. Optional environment and YAML loaders live in `projection_kit.configuration.environment`.
 
-### Changes since 0.6.0
+### Upgrading to 0.7.0
+
+Version 0.7.0 fixes revision overflow and rejects ambiguous column mappings in managed PostgreSQL delivery. It also preserves exact 64-bit bounds in exported schemas and corrects the audit outcome for recovered streams. Both Python distributions include the Apache 2.0 license and project notice.
 
 The ten root imports and HTTP contract are unchanged. These Python API changes are breaking. Removed names have no aliases.
 
@@ -55,7 +57,7 @@ Before restarting a managed PostgreSQL sender, [check the report mapping and que
 
 ### Migrating existing imports
 
-**0.6.0 is a breaking release.** Install with Python 3.12+ and Pydantic 2.12 or newer within 2.x. Keep the ten root imports above. Replace flat module imports and subpackage imports using the table below. For example, replace `from projection_kit.workspace import ProjectionClient` with `from projection_kit.workspace.client import ProjectionClient`. Import `Engine` from `projection_kit.publication.engine` and `Projection` from the root.
+**Coming from a release before 0.6.0?** Apply these changes as well. Install with Python 3.12+ and Pydantic 2.12 or newer within 2.x. Keep the ten root imports above. Replace flat module imports and subpackage imports using the table below. For example, replace `from projection_kit.workspace import ProjectionClient` with `from projection_kit.workspace.client import ProjectionClient`. Import `Engine` from `projection_kit.publication.engine` and `Projection` from the root.
 
 - Pass `timing=StreamSettings(heartbeat=5)` to HTTP factories. For incremental and window pollers use `settings=PollSettings(interval=1, overlap_ms=5000)`. Convert overlap and checkpoint durations from seconds to milliseconds. Snapshot pollers still take `interval` directly.
 - Finish any [continued scan](ingestion.md#resume-a-paged-window) missing a lower bound with the current installation before upgrading. Catch-up and live cursors require both bounds.
