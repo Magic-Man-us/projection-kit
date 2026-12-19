@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from ..models import Contract
+from ..contracts.models import Contract
 
 type Scalar = str | bool | int | float | None
 type Outcome = Literal[

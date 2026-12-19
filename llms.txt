@@ -13,6 +13,7 @@
 
 ## Reference
 
+- [Package map](docs/reference.md#where-responsibilities-live) Trace publication, recovery and local reads to the code and tests that own them.
 - [Python API](docs/reference.md) Check imports, installation extras and the HTTP contract.
 - [Configuration](docs/configuration.md) Find defaults, units and precedence.
 - [Troubleshooting](docs/troubleshooting.md) Diagnose failures by symptom.

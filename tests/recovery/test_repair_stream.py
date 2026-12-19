@@ -7,10 +7,10 @@ import pytest
 
 from examples.tickets import Ticket, edit
 from projection_kit import Scope
-from projection_kit._recovery.protocol import Offer, Patch, difference
 from projection_kit.engine import Engine
 from projection_kit.journal import Journal
 from projection_kit.models import Resume, Row
+from projection_kit.recovery.protocol import Offer, Patch, difference
 from projection_kit.replica import Replica
 from tests.support.host import identify
 from tests.support.loopback import receive_once
@@ -102,8 +102,8 @@ def test_http_repair(mode: str, monkeypatch: pytest.MonkeyPatch, peer: str) -> N
     from starlette.types import Message
 
     from projection_kit import Observation
-    from projection_kit._recovery.protocol import decline
     from projection_kit.api import create_app
+    from projection_kit.recovery.protocol import decline
     from projection_kit.wire import ResponseEnvelope
 
     class Query(BaseModel):
@@ -140,13 +140,13 @@ def test_http_repair(mode: str, monkeypatch: pytest.MonkeyPatch, peer: str) -> N
             refined = mode == "refine" and not portable
             if mode == "refine":
                 headers["X-Projection-Refine"] = "v1"
-                monkeypatch.setattr("projection_kit._recovery.protocol.REFINE_AT", 2)
+                monkeypatch.setattr("projection_kit.recovery.protocol.REFINE_AT", 2)
             if portable:
                 # Use the portable digest format in the SQLite test peer.
-                from projection_kit._recovery.protocol import repair_digest
+                from projection_kit.recovery.protocol import repair_digest
 
                 monkeypatch.setattr(
-                    "projection_kit.replica.repair_digest",
+                    "projection_kit.replica.sqlite.repair_digest",
                     lambda row, typed, digest: repair_digest(row, False, digest),
                 )
             path = "/v1/sync"
@@ -161,7 +161,7 @@ def test_http_repair(mode: str, monkeypatch: pytest.MonkeyPatch, peer: str) -> N
                 assert initial.resume
                 replica.apply(initial.data, resume=initial.resume)
                 if peer in ("cold", "restored"):
-                    from projection_kit._recovery.index import IndexCache
+                    from projection_kit.recovery.index import IndexCache
 
                     engine._repairs = IndexCache()
                     if peer == "cold":
@@ -205,7 +205,7 @@ def test_http_repair(mode: str, monkeypatch: pytest.MonkeyPatch, peer: str) -> N
                 )
                 assert bad.status_code == 409
                 if mode == "lost":
-                    monkeypatch.setattr("projection_kit._recovery.stream.ANSWER_SECONDS", 0.01)
+                    monkeypatch.setattr("projection_kit.recovery.stream.ANSWER_SECONDS", 0.01)
                 offer: Offer | None = None
                 events: list[str] = []
 
@@ -318,7 +318,7 @@ def test_single_edit_cost(count: int) -> None:
     from contextlib import aclosing
     from time import perf_counter
 
-    from projection_kit._recovery.stream import Session, repair
+    from projection_kit.recovery.stream import Session, repair
 
     async def measure(engine: Engine[Ticket], local: Replica[Ticket], changed: int) -> None:
         base = local.cursor
@@ -419,8 +419,8 @@ def test_single_edit_cost(count: int) -> None:
 
 
 def test_incremental_buckets_freeze_and_hide_unrelated_rows() -> None:
-    from projection_kit._recovery.index import Index
     from projection_kit.models import Change, Row
+    from projection_kit.recovery.index import Index
 
     def row(key: str, status: str, group: str = "payments") -> Row[Ticket]:
         result = edit(key, 1, status, group).row
@@ -446,7 +446,7 @@ def test_incremental_buckets_freeze_and_hide_unrelated_rows() -> None:
 def test_repair_cache_isolates_grants_and_bounds_retained_bytes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from projection_kit._recovery import index as repair
+    from projection_kit.recovery import index as repair
 
     other = SCOPE.model_copy(update={"topics": frozenset({"other"})})
     newer = SCOPE.model_copy(update={"policy_version": "2"})
@@ -473,7 +473,7 @@ def test_repair_cache_isolates_grants_and_bounds_retained_bytes(
 def test_repair_cache_tracks_topic_moves_and_trims_on_growth(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from projection_kit._recovery import index as repair
+    from projection_kit.recovery import index as repair
 
     other = SCOPE.model_copy(update={"topics": frozenset({"other"})})
     with closing(Journal(Ticket)) as journal:
@@ -496,7 +496,7 @@ def test_repair_cache_tracks_topic_moves_and_trims_on_growth(
 
 
 def test_equal_buckets_share_storage_until_grants_diverge(monkeypatch: pytest.MonkeyPatch) -> None:
-    from projection_kit._recovery import index as repair
+    from projection_kit.recovery import index as repair
 
     broader = SCOPE.model_copy(update={"topics": frozenset({"payments", "other"})})
     with closing(Journal(Ticket)) as journal:
@@ -530,10 +530,10 @@ def test_reopened_python_repair(
     from collections.abc import Callable
     from time import perf_counter
 
-    from projection_kit._recovery.bootstrap import prime
-    from projection_kit._recovery.stream import Session, repair
-    from projection_kit._sync.merkle import key_prefix
+    from projection_kit.merkle.tree import key_prefix
     from projection_kit.models import Cursor
+    from projection_kit.recovery.bootstrap import prime
+    from projection_kit.recovery.stream import Session, repair
 
     path = str(tmp_path / "mirror.db")
 
@@ -644,7 +644,7 @@ def test_invalid_sqlite_branch_type_cannot_break_replica_verification() -> None:
 def test_bootstrap_replays_multiple_edits_per_key_without_losing_the_index() -> None:
     import asyncio
 
-    from projection_kit._recovery.bootstrap import build_index
+    from projection_kit.recovery.bootstrap import build_index
 
     async def check() -> None:
         with closing(Journal(Ticket)) as journal:

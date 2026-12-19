@@ -17,9 +17,9 @@ from pydantic import BaseModel, Field, ValidationError, ValidationInfo, field_va
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from projection_kit import Observation, Row, Scope, open_projection
-from projection_kit._sync.identity import same_value
 from projection_kit.api import channel, create_multiplex_app
 from projection_kit.client import ReplicaGroup, destination
+from projection_kit.contracts.identity import same_value
 from projection_kit.documents import DocumentRepository
 from projection_kit.errors import RevisionConflict
 from projection_kit.ingestion import Revision

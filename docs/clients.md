@@ -15,7 +15,7 @@ Use the Python workspace for offline reads. A [reporting mirror](models-and-adap
 
 ## Write current documents
 
-The host registers a collection with [add_ingestion](../src/projection_kit/write_api.py). It authenticates the producer and authorizes every mutation before committing the batch. Reading a view grants no write access. Supply the full collection URL and host headers.
+The host registers a collection with [add_ingestion](../src/projection_kit/transport/write_api.py). It authenticates the producer and authorizes every mutation before committing the batch. Reading a view grants no write access. Supply the full collection URL and host headers.
 
 ```ts
 import { writeDocuments } from "./client.ts";
@@ -58,7 +58,7 @@ The script installs the locked Node dependencies in the client directory, genera
 
 ## Single-channel protocol
 
-[The HTTP contract](reference.md#one-http-contract) owns the endpoint and the [Pydantic models](../src/projection_kit/wire.py) own the messages. Start with a query and record type. The [schema exporter](../clients/typescript/schemas.py) binds the existing demo's Selection and Ticket. For a custom host, copy the client sources, generator, package files and TypeScript configuration into your project. Change the model imports, run `npm ci`, `npm run generate` and `npm run check` in that directory. The repository’s tests use the demo models. Supply fixtures matching your own models in your project. Keep generated artifacts with the client build. Python is needed for generation and publisher tests. The generated TypeScript transport uses fetch, streams, Ajv, ajv-formats and eventsource-parser at runtime.
+[The HTTP contract](reference.md#one-http-contract) owns the endpoint and the [Pydantic models](../src/projection_kit/contracts/wire.py) own the messages. Start with a query and record type. The [schema exporter](../clients/typescript/schemas.py) binds the existing demo's Selection and Ticket. For a custom host, copy the client sources, generator, package files and TypeScript configuration into your project. Change the model imports, run `npm ci`, `npm run generate` and `npm run check` in that directory. The repository’s tests use the demo models. Supply fixtures matching your own models in your project. Keep generated artifacts with the client build. Python is needed for generation and publisher tests. The generated TypeScript transport uses fetch, streams, Ajv, ajv-formats and eventsource-parser at runtime.
 
 1. Send a JSON POST to `/v1/sync` with a unique request ID, query data, `live=false` and `include_catalog=false`. Supply credentials through the host. The publisher derives the scope. On reconnect include only the last receipt committed with this exact dataset, identity and query.
 2. Read UTF-8 server-sent events. Ignore comment lines. A projection event carries a matching request ID, a frame and a nullable receipt. An error event terminates the transfer. A JSON HTTP failure may precede the event stream. Stop on authorization failure. Hide and discard the old view on scope change, then reauthorize before bootstrapping.

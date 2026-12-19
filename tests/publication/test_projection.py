@@ -14,7 +14,6 @@ import pytest
 import projection_kit
 from examples.tickets import Ticket, edit
 from projection_kit import Observation, Page, Scope
-from projection_kit._sync.history import _checksum
 from projection_kit.engine import Engine
 from projection_kit.errors import (
     PaginationError,
@@ -28,6 +27,7 @@ from projection_kit.journal import Journal
 from projection_kit.models import Frame
 from projection_kit.polling import Poller
 from projection_kit.replica import Replica
+from projection_kit.synchronization.history import _checksum
 
 
 def scope(*topics: str) -> Scope:
@@ -437,8 +437,8 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
             clock[0] += 100
 
         with (
-            patch("projection_kit.polling.asyncio", wraps=asyncio) as loop,
-            patch("projection_kit.polling.time", wraps=time) as timer,
+            patch("projection_kit.ingestion.scheduling.asyncio", wraps=asyncio) as loop,
+            patch("projection_kit.ingestion.polling.time", wraps=time) as timer,
         ):
             loop.sleep = advance
             timer.time_ns.side_effect = lambda: clock[0] * 1_000_000
@@ -471,8 +471,8 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
                     asyncio.CancelledError(),
                 ],
             ),
-            patch("projection_kit.polling.asyncio.sleep") as sleep,
-            self.assertLogs("projection_kit.polling", level="INFO") as captured,
+            patch("projection_kit.ingestion.scheduling.asyncio.sleep") as sleep,
+            self.assertLogs("projection_kit.ingestion.scheduling", level="INFO") as captured,
             self.assertRaises(asyncio.CancelledError),
         ):
             await poller.run()
@@ -485,7 +485,7 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         src.fetch.return_value = Page[Ticket](observations=())
         poller = Poller(self.e, src, interval=0.001, overlap_ms=0, checkpoint_ms=60_000)
         # Process-wide clock patches also affect timestamped asyncio diagnostics.
-        with patch("projection_kit.polling.time", wraps=time) as timer:
+        with patch("projection_kit.ingestion.polling.time", wraps=time) as timer:
             timer.time_ns.side_effect = [v * 1_000_000 for v in (1000, 2000, 3000, 61000)]
             await poller.scan()
             writes = self.j.db.total_changes

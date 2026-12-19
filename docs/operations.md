@@ -10,7 +10,7 @@ For an incremental source, use `async with open_projection(Build, settings, sour
 
 If a background poller is cancelled before its first scan or an upstream request is cancelled independently of shutdown, the managed polling context raises an exception group containing `ProjectionError`. A registry records the failure under the job name in `registry.failures` and keeps other jobs running. Include that mapping in host readiness checks. The registry records interruptions that precede shutdown even when the host exits before the worker callback runs. A handled polling failure leaves the host’s cancellation count unchanged. Normal context shutdown and joint cancellation of the host and its workers leave the failure mapping unchanged.
 
-Omit `source` if the application already owns a durable ingestion workflow. Call `await engine.commit(batch, mark)` after each source transaction. For managed timing, import `PollSettings` from `projection_kit.polling` and pass `Settings(backend=backend, polling=PollSettings(interval=2.0, overlap_ms=5000, checkpoint_ms=60000))`. The interval is the minimum spacing in seconds between requests, including pages. For full snapshots use [SnapshotPoller](../src/projection_kit/polling.py). For durable source revisions use the [committed feed](ingestion.md). Never start two pollers for the same partition.
+Omit `source` if the application already owns a durable ingestion workflow. Call `await engine.commit(batch, mark)` after each source transaction. For managed timing, import `PollSettings` from `projection_kit.polling` and pass `Settings(backend=backend, polling=PollSettings(interval=2.0, overlap_ms=5000, checkpoint_ms=60000))`. The interval is the minimum spacing in seconds between requests, including pages. For full snapshots use [SnapshotPoller](../src/projection_kit/ingestion/polling.py). For durable source revisions use the [committed feed](ingestion.md). Never start two pollers for the same partition.
 
 ## Close local stores
 
@@ -51,7 +51,7 @@ The [upgrade test](../tests/transport/test_server.py) exercises the ticket fixtu
 
 ## Configure storage
 
-[Settings and open_projection](../src/projection_kit/backend.py) give the application one entry point. Select a backend in configuration. Use one long-lived instance per source partition. Only its owner should start the upstream poller.
+[Settings and open_projection](../src/projection_kit/publication/backend.py) give the application one entry point. Select a backend in configuration. Use one long-lived instance per source partition. Only its owner should start the upstream poller.
 
 ```python
 import os
@@ -138,7 +138,7 @@ The host owns this optional migration. Evaluate index space, write cost, JSONB c
 
 ## Extending the engine
 
-Supply a concrete Pydantic model to Journal and Replica. Source[T] defines the async fetch boundary. [Storage[T]](../src/projection_kit/storage.py) defines the synchronous transaction and replay boundary. An adapter can satisfy either protocol structurally without inheriting from a framework class. Keep the same model for the life of a journal and migrate stored JSON before making incompatible schema changes.
+Supply a concrete Pydantic model to Journal and Replica. Source[T] defines the async fetch boundary. [Storage[T]](../src/projection_kit/storage/base.py) defines the synchronous transaction and replay boundary. An adapter can satisfy either protocol structurally without inheriting from a framework class. Keep the same model for the life of a journal and migrate stored JSON before making incompatible schema changes.
 
 For runtime catalogs, pass the class returned by pydantic.create_model and parse incoming JSON with engine.contracts.page.model_validate_json. For a heterogeneous stream, wrap a discriminated union in one stable model. This preserves variant fields across storage and replay.
 

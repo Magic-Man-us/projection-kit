@@ -272,7 +272,7 @@ This is a trusted, single-frame simulation using the existing ticket example. It
 
 ## Frozen recovery bucket copies
 
-Run `uv run --locked --all-extras python -m pytest -qs tests/recovery/test_maintenance.py -k frozen_bucket_cost --run-benchmarks`.
+Run `uv run --locked --all-extras python -m pytest -qs tests/replica/test_maintenance.py -k frozen_bucket_cost --run-benchmarks`.
 One Linux CPython 3.12 run measured 100 independent updates to a frozen
 typed index per case. Median times are microseconds. Retained bytes are
 the median of ten separately traced updates, excluding original data.

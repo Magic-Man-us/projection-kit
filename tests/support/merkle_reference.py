@@ -5,24 +5,24 @@ from operator import itemgetter
 
 from pydantic import BaseModel
 
-from projection_kit._recovery.protocol import Tree, repair_digest
-from projection_kit._sync import visibility_key
-from projection_kit._sync.fingerprint import fingerprint
-from projection_kit._sync.merkle import (
+from projection_kit.engine import Projection
+from projection_kit.merkle.fingerprint import fingerprint
+from projection_kit.merkle.tree import (
+    Branch,
+    Edit,
+    Node,
     Work,
-    _Branch,
-    _Edit,
     _Leaf,
-    _Node,
-    _path,
     _split,
-    _update,
+    key_path,
     root_digest,
     tree,
+    update_tree,
 )
-from projection_kit.engine import Projection
 from projection_kit.models import Frame, Row, Scope
+from projection_kit.recovery.protocol import Tree, repair_digest
 from projection_kit.replica import Replica
+from projection_kit.synchronization.visibility import visibility_key
 
 SCOPE = Scope(reader="a", tenant_id="test", policy_version="1", topics=frozenset({"payments"}))
 
@@ -36,13 +36,13 @@ def tree_from_rows[T: BaseModel](rows: Iterable[Row[T]], typed: bool = True) -> 
     return Tree.build((row.key, repair_digest(row, typed)) for row in rows)
 
 
-def differences(a: _Node | None, b: _Node | None) -> Iterator[str]:
+def differences(a: Node | None, b: Node | None) -> Iterator[str]:
     """Align compressed paths before comparing children. Skip equal subtrees."""
     if a is b or (a and b and a.digest == b.digest):
         return
     bit = max(
-        a.bit if isinstance(a, _Branch) else 0,
-        b.bit if isinstance(b, _Branch) else 0,
+        a.bit if isinstance(a, Branch) else 0,
+        b.bit if isinstance(b, Branch) else 0,
         (a.path ^ b.path).bit_length() if a and b else 0,
     )
     if not bit:
@@ -72,7 +72,7 @@ class MerkleIndex[T: BaseModel]:
     def __init__(self, owner: Projection[T], scope: Scope):
         self._owner = owner
         self._visibility = visibility_key(scope)
-        self._node: _Node | None = None
+        self._node: Node | None = None
         self._seq: int | None = None
 
     @property
@@ -95,14 +95,14 @@ class MerkleIndex[T: BaseModel]:
             or (frame.start is not None and frame.start != self._seq)
         ):
             raise ValueError("index needs a complete snapshot or contiguous delta")
-        edits: list[_Edit] = [(_path(key), key, None) for key in frame.removes]
+        edits: list[Edit] = [(key_path(key), key, None) for key in frame.removes]
         for row in frame.upserts:
             if not row.topics & scope.topics:
                 raise ValueError("row outside index scope")
-            edits.append((_path(row.key), row.key, bytes.fromhex(fingerprint(row))))
+            edits.append((key_path(row.key), row.key, bytes.fromhex(fingerprint(row))))
         edits.sort(key=itemgetter(0))
         work = Work()
         base = None if frame.start is None else self._node
-        self._node = _update(base, edits, 0, len(edits), work) if edits else base
+        self._node = update_tree(base, edits, 0, len(edits), work) if edits else base
         self._seq = frame.through.seq
         return work

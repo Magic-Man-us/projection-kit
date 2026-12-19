@@ -26,7 +26,7 @@ For one embedded writer, omit settings for temporary SQLite or use `Settings(bac
 
 For a managed writer, supply `Settings(backend=backend, polling=policy)` to `open_projection`. A registry can reuse the same policy with `Poller(writer, source, settings=policy)`. Use either a `PollSettings` instance or individual arguments such as `interval=0.5`. Mixing the two raises `ValueError`. With an incremental `source`, `open_projection` rejects `reconcile_seconds` before acquiring the writer lock or creating database files. Set that option only for a `WindowPoller`.
 
-Pass application code separately with `open_projection(Item, settings, source=source, retry_delay=delay)` or `job.running(retry_delay=delay)`. Startup must finish a successful scan before serving. A startup error propagates immediately. After startup, the callback replaces the default retry decision for each failed scan. It receives the exception and a one-based attempt number that resets after success. Return a finite positive delay in seconds, or `None` to propagate the error. Supplying a callback without a source raises `ValueError`. See the [retry and settings tests](../tests/contracts/test_configuration.py).
+Pass application code separately with `open_projection(Item, settings, source=source, retry_delay=delay)` or `job.running(retry_delay=delay)`. Startup must finish a successful scan before serving. A startup error propagates immediately. After startup, the callback replaces the default retry decision for each failed scan. It receives the exception and a one-based attempt number that resets after success. Return a finite positive delay in seconds, or `None` to propagate the error. Supplying a callback without a source raises `ValueError`. See the [retry and settings tests](../tests/configuration/test_configuration.py).
 
 Direct constructors enforce the same units as the writer settings. Counts such as retention, snapshot limits and batch sizes require positive integers. Overlap and checkpoint windows accept zero and require whole units. Poll intervals and retry delays allow positive fractional seconds. Boolean flags are invalid for these arguments. For example, use `overlap_ms=0` to turn off overlap and return `None` from a custom retry callback to stop polling.
 
@@ -122,7 +122,7 @@ Set `PROJECTIONS__USERS__POLLING__SCAN_INTERVAL=300` to override one value at st
 
 ## Internal limits
 
-Keep resource and protocol bounds consistent across peers. The [recovery limits](../src/projection_kit/_recovery/__init__.py) have no environment overrides.
+Keep resource and protocol bounds consistent across peers. The [recovery limits](../src/projection_kit/recovery/limits.py) have no environment overrides.
 
 - Sync defaults to live delivery with catalog and channel retries off. Multiplex accepts 32 subscriptions. Each pump waits for acknowledgement, with queue space for one item and a completion marker per source.
 - Repair waits 20 s for an answer. Allow network and processing headroom when setting the client repair budget. Pending limits are 4 and 128 for indexed repair. Recovery bounds include 100,000 indexed rows and 4 MiB of patch data. Proof rows, patch rows, source rows and history each have independent limits of 4,096. Oversized repairs fall back to snapshots.

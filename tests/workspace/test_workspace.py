@@ -23,18 +23,40 @@ from projection_kit.engine import Engine
 from projection_kit.errors import StorageError, WorkspaceUnavailable, WriterUnavailable
 from projection_kit.ingestion import ChangeFeed
 from projection_kit.journal import Journal
-from projection_kit.models import Contract
+from projection_kit.models import Contract, Cursor
 from projection_kit.observability import Telemetry
+from projection_kit.polling import PollSettings
 from projection_kit.query import Predicate, View
 from projection_kit.replica import Replica
 from projection_kit.timing import StreamSettings
 from projection_kit.workspace import ProjectionClient, WorkspaceIdentity
+from projection_kit.workspace.worker import BulkReads
 from projection_kit.write_api import Writer, add_ingestion
 from tests.support.host import identify
 from tests.support.loopback import serve
 from tests.support.workspace import Selection, Source, authorize, grant, session
 
 pytestmark = pytest.mark.integration
+
+
+def test_contended_second_lock_releases_first_before_opening_replicas(tmp_path: Path) -> None:
+    """Partial startup must leave all data files untouched and release earlier locks."""
+
+    async def check() -> None:
+        client = session("https://example.test", tmp_path)
+        first = client.subscribe("tickets", Ticket, Selection(team="ci"))
+        second = client.subscribe("other", Ticket, Selection(team="ci"))
+        with closing(sqlite3.connect(second._channel.path + ".owner")) as busy:
+            busy.execute("BEGIN IMMEDIATE")
+            with pytest.raises(WriterUnavailable):
+                async with client:
+                    pytest.fail("startup must fail before delivery")
+            assert first.status == second.status == "closed"
+            with closing(sqlite3.connect(first._channel.path + ".owner", timeout=0)) as freed:
+                freed.execute("BEGIN IMMEDIATE")
+
+    asyncio.run(check())
+    assert not list(tmp_path.glob("*.sqlite3"))
 
 
 def test_failed_factory_releases_subscription_and_lock(tmp_path: Path) -> None:
@@ -288,7 +310,7 @@ def test_host_to_workspace(tmp_path: Path, variable: str | None) -> None:
 def test_repair_retry_and_expired_answer(
     tmp_path: Path, expired: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from projection_kit._recovery import stream
+    from projection_kit.recovery import stream
 
     async def check() -> None:
         query = Selection(team="ci")
@@ -421,7 +443,7 @@ def test_live_reads_require_continuous_readiness(tmp_path: Path) -> None:
                 assert confirmed
 
                 # Suspend an actual SQLite read after it checks the subscription.
-                async with client._gate:
+                async with client._worker.gate:
                     pending = asyncio.create_task(tickets.read(require_ready=True))
                     await asyncio.sleep(0)
                     client._state("tickets", "offline")
@@ -429,7 +451,7 @@ def test_live_reads_require_continuous_readiness(tmp_path: Path) -> None:
                 with pytest.raises(WorkspaceUnavailable):
                     await pending
 
-                async with client._gate:
+                async with client._worker.gate:
                     replaced = asyncio.create_task(tickets.get("seed", require_ready=True))
                     await asyncio.sleep(0)
                     assert tickets.catalog is not None
@@ -532,9 +554,9 @@ def test_overlapping_watches_share_sql_only(
                     if sql.startswith("SELECT") and "FROM items WHERE" in sql and "ORDER BY" in sql:
                         queries.append(sql)
 
-                await client._call(tickets._replica.db.set_trace_callback, trace)
+                await client._worker.call(tickets._replica.db.set_trace_callback, trace)
                 watches = [tickets.watch(View(limit=limit)) for _ in range(3)]
-                async with client._gate:
+                async with client._worker.gate:
                     cancelled, first, second = [
                         asyncio.ensure_future(anext(watch)) for watch in watches
                     ]
@@ -592,7 +614,7 @@ def test_overlapping_watches_distinguish_boolean_and_numeric_filters(tmp_path: P
                     invalid = tickets.watch(
                         View(filter=Predicate(field="status", op="eq", value=True))
                     )
-                    async with client._gate:
+                    async with client._worker.gate:
                         first = asyncio.ensure_future(anext(valid))
                         second = asyncio.ensure_future(anext(invalid))
                         await asyncio.sleep(0)
@@ -705,6 +727,24 @@ def test_registration_validates_catalog() -> None:
             catalog = Catalog(fields=(field,))
             with pytest.raises(ValueError, match=field.key):
                 channel("tickets", Engine(journal), Selection, grant, catalog=catalog)
+
+
+@pytest.mark.parametrize(
+    ("model", "stem"),
+    [
+        (Ticket, "77b280068bf1a9134d67f557d2fc2676c730f796926ad2393083605753cdafe9"),
+        (Cursor, "1de819f7f5fc38b72182af762def27e3b1a0319e9bb7c10846a5defbae928194"),
+        (PollSettings, "cb316760503628bb3f9e3f08ec787aebfd0b3a3a6ef2fd9c1a97b69826041427"),
+        (View, "bfb3d428539938d47a1f9867d82f32d79ae2759532209940c1b2fb6742af4365"),
+    ],
+)
+def test_existing_replica_filename_survives_package_reorganization(
+    tmp_path: Path, model: type[BaseModel], stem: str
+) -> None:
+    # Recorded from the application and built-in models on main at 1e75137.
+    client = session("https://example.test", tmp_path)
+    repo = client.subscribe("tickets", model, Selection(team="ci"))
+    assert Path(repo._channel.path) == tmp_path / f"{stem}.sqlite3"
 
 
 def test_subscription_identity_across_restarts() -> None:
@@ -832,10 +872,9 @@ def test_bulk_read_budget_is_held_until_worker_finishes(tmp_path: Path) -> None:
     from threading import Event
 
     from projection_kit.query import read
-    from projection_kit.workspace import _BulkReads
 
     async def check() -> None:
-        slots = _BulkReads(1)
+        slots = BulkReads(1)
         queued = asyncio.Event()
         calls = 0
         busy, release = asyncio.Event(), Event()
@@ -870,8 +909,8 @@ def test_bulk_read_budget_is_held_until_worker_finishes(tmp_path: Path) -> None:
                 await stack.enter_async_context(client)
                 await client.wait_until_ready()
             with (
-                patch("projection_kit.workspace._bulk_reads", slots),
-                patch("projection_kit.workspace.read", controlled),
+                patch("projection_kit.workspace.worker.bulk_reads", slots),
+                patch("projection_kit.workspace.client.read", controlled),
                 patch.object(slots.changed, "wait", waiting),
             ):
                 task = asyncio.create_task(first.read(View(limit=10_000)))
@@ -1101,10 +1140,8 @@ def test_interrupted_stream_revokes_readiness_before_cleanup(
 
 
 def test_snapshot_waits_for_bulk_slot_and_records_timeout(tmp_path: Path) -> None:
-    from projection_kit.workspace import _BulkReads
-
     async def check() -> None:
-        slots = _BulkReads(1)
+        slots = BulkReads(1)
         queued = asyncio.Event()
         loop = asyncio.get_running_loop()
         wait = slots.changed.wait
@@ -1120,7 +1157,7 @@ def test_snapshot_waits_for_bulk_slot_and_records_timeout(tmp_path: Path) -> Non
             client = session(url, tmp_path / "workspace")
             repo = client.subscribe("tickets", Ticket, Selection(team="ci"))
             with (
-                patch("projection_kit.workspace._bulk_reads", slots),
+                patch("projection_kit.workspace.worker.bulk_reads", slots),
                 patch.object(slots.changed, "wait", waiting),
             ):
                 queued_client = session(url, tmp_path / "queued")
@@ -1173,10 +1210,8 @@ def test_snapshot_waits_for_bulk_slot_and_records_timeout(tmp_path: Path) -> Non
 def test_close_joins_admitted_snapshot_before_releasing_slot(tmp_path: Path) -> None:
     from threading import Event
 
-    from projection_kit.workspace import _BulkReads
-
     async def check() -> None:
-        slots = _BulkReads(1)
+        slots = BulkReads(1)
         entered, release = asyncio.Event(), Event()
         loop = asyncio.get_running_loop()
         seed = Replica._seed
@@ -1193,7 +1228,7 @@ def test_close_joins_admitted_snapshot_before_releasing_slot(tmp_path: Path) -> 
             client = session(url, tmp_path / "workspace")
             repo = client.subscribe("tickets", Ticket, Selection(team="ci"))
             with (
-                patch("projection_kit.workspace._bulk_reads", slots),
+                patch("projection_kit.workspace.worker.bulk_reads", slots),
                 patch.object(Replica, "_seed", block),
             ):
                 async with client:

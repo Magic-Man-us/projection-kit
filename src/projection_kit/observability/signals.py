@@ -247,7 +247,7 @@ class Telemetry:
 
 
 @contextmanager
-def _duration(name: Timing) -> Iterator[None]:
+def duration(name: Timing) -> Iterator[None]:
     """Measure a stage without creating a span or counting nested errors twice."""
     started = perf_counter()
     outcome = "ok"

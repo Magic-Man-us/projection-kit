@@ -33,7 +33,7 @@ Declare the supported names of each consumer module in `__all__`. Test them on t
 - Describe nonempty results under Returns and streamed values or context-managed resources under Yields. State whether results are local, staged or committed and what empty results mean. Document actionable exceptions under Raises, including retry safety and partial progress. Keep property help concise.
 - For application callbacks, document the argument types, accepted results and refusal behavior. Verify FastAPI dependency signatures in generated OpenAPI. Keep HTTP errors separate from Python exceptions and avoid including request data in diagnostics.
 - Put constructor constraints and setup failures on the class. Document callable protocols, `*args` and `**kwargs` under their actual names. Explain context entry, readiness, cleanup, cancellation and what persists after exit.
-- Verify installed signatures and directly raised public errors in [the API checks](tests/contracts/test_public_api.py). Review exceptions propagated from validators, callbacks and storage separately. Keep HTTP status codes in the transport documentation.
+- Verify installed signatures, model field descriptions under Args and directly raised public errors in [the API checks](tests/contracts/test_public_api.py). Review exceptions propagated from validators, callbacks and storage separately. Keep HTTP status codes in the transport documentation.
 - Document ordering, ownership and recovery assumptions on complex private helpers. Extend the invariant checks when a new helper owns a critical transition. Avoid comments that merely repeat the code.
 - When changing exports, audit named and wildcard imports, update consumers and examples, and verify the installed wheel with strict typing. Document compatibility effects.
 
@@ -53,13 +53,17 @@ Declare the supported names of each consumer module in `__all__`. Test them on t
 
 ## Package ownership
 
-Keep journal encoding and continuity checks in one place. Compare typed values before accepting JSON round trips, including nested numeric unions and aliases. Test strict models through HTTP in JSON mode. Validate durable positions before opening a transaction. Keep workspace SQLite ownership locks and replica handles on their worker through teardown. Isolate provider callbacks so failures preserve the original response or exception.
+Use the [component map](docs/reference.md#where-responsibilities-live) to find the source directory and matching tests. Trace an ordinary edit and a reconnect before changing a boundary.
 
-Trace both an ordinary edit and a reconnect before assigning a module to a layer. Use the [component map](docs/reference.md#where-responsibilities-live) to check dependencies.
-
-- Shared synchronization primitives must work without importing the engine, repair orchestration, database adapters or transports. Keep the live ring and receipt handling internal.
-- Recovery owns the optional scoped indexes, checkpoints and repair exchange. Publication maintains warm indexes. A missing index must leave the authorized snapshot path usable.
-- Keep comparison implementations and benchmark helpers in tests. Verify installed imports and generated contracts when moving code. Preserve public entry points.
+- Give each behavior one implementation. Extend the existing owner when a change shares its data, dependencies and lifecycle. Split a module when a separate invariant, resource lifetime or optional dependency needs its own tests. Avoid line-count splits, generic `utils`, `helpers` or `common` modules, and folders for individual classes.
+- The root publishes ten names. Existing root modules preserve the [frozen import surface](docs/reference.md#frozen-import-surface) with static, typed re-exports. Keep executable behavior, adapters and resources under their owners. Use regular imports without runtime alias registration or wildcard forwarding.
+- Inside the package, import directly from the owning module. Keep underscore-prefixed imports within their owner. Use named internal contracts for shared operations and leave them out of the public API. Keep package initializers light. Deferred imports must obey the same direction as eager imports.
+- The [architecture tests](tests/contracts/test_architecture.py) check the installed module graph, including local imports, for cycles and forbidden dependencies. A new edge needs an explanation in the change and a review of both owners. Keep core contracts, visibility, history, receipts and tree operations independent of writers, recovery coordination, databases and HTTP.
+- Protect startup with the [fresh-interpreter checks](tests/contracts/test_contracts.py). Importing the base API must leave SQLite, SQL drivers, network adapters, settings providers, exporters, pollers and repair indexes unloaded. Check cold imports separately from first-use costs. Verify affected extras in isolation.
+- Preserve object identity through public imports, annotation resolution, workspace file keys, old receipts and generated schemas. Keep packaged resources beside their consumer and verify the wheel built from the source distribution. Check changes to logger names and update operator guidance.
+- Keep journal encoding and continuity checks together. Validate durable positions before a transaction. Compare actual typed values across JSON round trips, including nested numeric unions and aliases. Exercise strict models through HTTP in JSON mode.
+- Recovery owns scoped indexes, checkpoints and the repair exchange. Publication maintains warm indexes. Missing indexes must leave the authorized snapshot path available. Keep SQLite locks and replica handles on the owning worker through teardown.
+- Isolate provider callbacks so failures preserve the original response or exception. Keep comparison implementations and benchmark helpers in tests.
 
 ## Record-level synchronization
 
@@ -113,7 +117,7 @@ R2 and R3 apply between the Python workspace and the upstream projection service
 
 ## Test ownership
 
-Use pytest and the [registered test groups](docs/reference.md#test-groups). Mark new tests as exactly one of `unit`, `integration` or `live`. Add `database` for disposable database servers. Keep live I/O inside opted-in tests or fixtures. Never contact external services at collection time.
+Mirror the owner under `tests/` and put cross-package cases with the behavior they protect. Keep shared fixtures in `tests/support/`. Use pytest and the [registered test groups](docs/reference.md#test-groups). Mark new tests as exactly one of `unit`, `integration` or `live`. Add `database` for disposable database servers. Keep live I/O inside opted-in tests or fixtures. Never contact external services at collection time.
 
 ## Maintain code and guide contracts
 
