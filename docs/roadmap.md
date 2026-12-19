@@ -26,3 +26,7 @@ The [local matrix](reference.md#maintenance-checks) passed 568 tests and 68 subt
 Both archives passed `twine check --strict`. The [ticket demo](getting-started.md#run-the-whole-path) from the source archive produced the expected four lines against the installed wheel.
 
 See [0.5.1 verification](verification-0-5-1.md) for the earlier compatibility checks and measurements.
+
+## Release automation
+
+The [publishing workflow](../.github/workflows/publish.yml) builds one pair of distributions for GitHub and PyPI. Local checks rejected four incorrect tags, verified both archives with Twine and ran the installed demo. A live release is required to verify the PyPI trust configuration.

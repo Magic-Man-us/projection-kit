@@ -8,7 +8,9 @@ Run a ticket service and a workspace on your machine. You’ll see one update ar
 
 Use Python 3.12+ and [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
-From the project root, run `uv build --wheel`. Copy the wheel from `dist/` and [demo.py](../examples/demo.py) into an empty directory. If you already have a wheel, use the demo from the same version.
+For a released version, install with `uv add "projection-kit[client,http]"` or `python -m pip install "projection-kit[client,http]"`. The [GitHub releases](https://github.com/Magic-Man-us/projection-kit/releases) also include wheels and checksums.
+
+To build from source, run `uv build --wheel` from the project root. Copy the wheel from `dist/` and [demo.py](../examples/demo.py) into an empty directory. If you already have a wheel, use the demo from the same version.
 
 Run these commands in that directory. Substitute your wheel’s filename if it differs. The demo uses loopback and needs no external credentials.
 

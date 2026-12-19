@@ -2,7 +2,7 @@
 
 [![Unit tests](https://github.com/Magic-Man-us/projection-kit/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/Magic-Man-us/projection-kit/actions/workflows/tests.yml)
 
-[Quick start](#quick-start) · [Installation](docs/getting-started.md#install-outside-the-repository) · [Examples](examples/) · [API reference](docs/reference.md) · [LLM quickstart](docs/llm-quickstart.md) · [llms.txt](llms.txt)
+[Quick start](#quick-start) · [Installation](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/getting-started.md#install-outside-the-repository) · [Examples](https://github.com/Magic-Man-us/projection-kit/tree/main/examples/) · [API reference](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/reference.md) · [LLM quickstart](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/llm-quickstart.md) · [llms.txt](https://github.com/Magic-Man-us/projection-kit/blob/main/llms.txt)
 
 **Projection Kit keeps a local copy of the records each user can access and updates it as things change.**
 
@@ -21,13 +21,15 @@ Imagine a support system with 100,000 tickets. A dashboard and an agent both nee
 
 ## Quick start
 
-**[Install from a wheel](docs/getting-started.md#install-outside-the-repository)** or run the [ticket demo](examples/demo.py) from the repository root. Both paths require Python 3.12+ and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+With Python 3.12+ and [uv](https://docs.astral.sh/uv/getting-started/installation/), install the base package with `uv add projection-kit`. For the ticket service and workspace, use `uv add "projection-kit[client,http]"`.
+
+**[Install from a wheel](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/getting-started.md#install-outside-the-repository)** or run the [ticket demo](https://github.com/Magic-Man-us/projection-kit/blob/main/examples/demo.py) from the repository root.
 
 ```sh
 uv run --locked --no-dev --extra http --extra client python -m examples.demo
 ```
 
-The demo closes `T1` while connected and `T2` while offline. After reconnecting, the last line should read `Open tickets ['T3', 'T4']`. [Follow the output step by step](docs/getting-started.md#run-the-whole-path).
+The demo closes `T1` while connected and `T2` while offline. After reconnecting, the last line should read `Open tickets ['T3', 'T4']`. [Follow the output step by step](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/getting-started.md#run-the-whole-path).
 
 ## How the pieces fit together
 
@@ -43,17 +45,17 @@ flowchart TD
 
 ## How do I use it?
 
-1. **Define the data.** Choose a stable key and a [Pydantic model](docs/models-and-adapters.md#map-private-input-to-a-public-row) for the fields readers need. A ticket can expose its status and keep internal notes private.
-2. **Publish changes.** [Connect an API, database or application](docs/ingestion.md). [Add, update or delete records](docs/getting-started.md#publish-records) using the same key and increasing revisions.
+1. **Define the data.** Choose a stable key and a [Pydantic model](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/models-and-adapters.md#map-private-input-to-a-public-row) for the fields readers need. A ticket can expose its status and keep internal notes private.
+2. **Publish changes.** [Connect an API, database or application](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/ingestion.md). [Add, update or delete records](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/getting-started.md#publish-records) using the same key and increasing revisions.
 3. **Choose where to use the data.** For a live Python app, start with a workspace. Other destinations are optional.
 
 | I want to… | Use |
 | --- | --- |
-| Build a dashboard or agent | [Subscribe once over HTTP and server-sent events](docs/getting-started.md#subscribe-from-python), then [read or watch local data](docs/getting-started.md#use-the-local-repository) |
-| Query selected fields with SQL | [PostgreSQL reporting table](docs/models-and-adapters.md#mirror-selected-fields-to-postgresql) |
-| Send JSON to another system | [Direct callback](docs/models-and-adapters.md#direct-json-emissions) or [PostgreSQL bridge for retries across restarts](docs/models-and-adapters.md#optional-outbound-event-bridge) |
-| Write to another store | [Custom destination](docs/models-and-adapters.md#use-another-destination) |
-| Read or write from TypeScript | [Experimental client for finite reads and writes](docs/clients.md) |
+| Build a dashboard or agent | [Subscribe once over HTTP and server-sent events](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/getting-started.md#subscribe-from-python), then [read or watch local data](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/getting-started.md#use-the-local-repository) |
+| Query selected fields with SQL | [PostgreSQL reporting table](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/models-and-adapters.md#mirror-selected-fields-to-postgresql) |
+| Send JSON to another system | [Direct callback](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/models-and-adapters.md#direct-json-emissions) or [PostgreSQL bridge for retries across restarts](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/models-and-adapters.md#optional-outbound-event-bridge) |
+| Write to another store | [Custom destination](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/models-and-adapters.md#use-another-destination) |
+| Read or write from TypeScript | [Experimental client for finite reads and writes](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/clients.md) |
 
 ## Embed a projection
 
@@ -86,24 +88,24 @@ async def main():
 asyncio.run(main())
 ```
 
-If your application already has typed SDK requests and responses, [bind them with RequestSource](docs/multiple-sources.md#reuse-an-existing-sdk). Otherwise replace `fetch` with your API call. Read the window `[since, until)` in Unix milliseconds and return `next_token` while more pages remain. For deletions, send `row=None`.
+If your application already has typed SDK requests and responses, [bind them with RequestSource](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/multiple-sources.md#reuse-an-existing-sdk). Otherwise replace `fetch` with your API call. Read the window `[since, until)` in Unix milliseconds and return `next_token` while more pages remain. For deletions, send `row=None`.
 
-The first scan completes before the block starts. Polling continues until exit. For durable storage, pass [settings](docs/operations.md#configure-storage) as the second argument. Derive reader permissions on the server.
+The first scan completes before the block starts. Polling continues until exit. For durable storage, pass [settings](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/operations.md#configure-storage) as the second argument. Derive reader permissions on the server.
 
 ## Guides
 
-See [troubleshooting](docs/troubleshooting.md) for connection and restart issues.
+See [troubleshooting](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/troubleshooting.md) for connection and restart issues.
 
-- **Data sources** · [Settings and credentials](docs/configuration.md) · [Database ingestion](docs/ingestion.md) · [Multiple sources](docs/multiple-sources.md)
-- **Synchronization** · [HTTP and SSE](docs/reference.md#one-http-contract) · [Workspace lifecycle](docs/workspace.md#subscribe-from-a-workspace) · [Resume after restart](docs/workspace.md#keep-a-stable-replica-across-restarts)
-- **Operations** · [Storage and capacity](docs/operations.md) · [Metrics and alerts](docs/observability.md) · [Performance](docs/performance.md)
-- **Reference** · [Python imports](docs/reference.md#choosing-imports) · [API docs](docs/reference.md#generated-reference) · [Import migrations](docs/reference.md#migrating-existing-imports) · [Glossary](docs/getting-started.md#glossary)
-- **Contributors** · [Component map](docs/reference.md#where-responsibilities-live) · [Merkle trees](docs/merkle.md) · [Tests](docs/reference.md#test-groups) · [Roadmap](docs/roadmap.md)
+- **Data sources** · [Settings and credentials](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/configuration.md) · [Database ingestion](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/ingestion.md) · [Multiple sources](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/multiple-sources.md)
+- **Synchronization** · [HTTP and SSE](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/reference.md#one-http-contract) · [Workspace lifecycle](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/workspace.md#subscribe-from-a-workspace) · [Resume after restart](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/workspace.md#keep-a-stable-replica-across-restarts)
+- **Operations** · [Storage and capacity](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/operations.md) · [Metrics and alerts](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/observability.md) · [Performance](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/performance.md)
+- **Reference** · [Python imports](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/reference.md#choosing-imports) · [API docs](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/reference.md#generated-reference) · [Import migrations](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/reference.md#migrating-existing-imports) · [Glossary](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/getting-started.md#glossary)
+- **Contributors** · [Component map](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/reference.md#where-responsibilities-live) · [Merkle trees](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/merkle.md) · [Tests](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/reference.md#test-groups) · [Roadmap](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/roadmap.md)
 
 ## Contributing
 
-See [how to test and submit a change](CONTRIBUTING.md) or [report a security concern privately](SECURITY.md).
+See [how to test and submit a change](https://github.com/Magic-Man-us/projection-kit/blob/main/CONTRIBUTING.md) or [report a security concern privately](https://github.com/Magic-Man-us/projection-kit/blob/main/SECURITY.md).
 
 ## License
 
-Projection Kit is licensed under the [Apache License, Version 2.0](LICENSE).
+Projection Kit is licensed under the [Apache License, Version 2.0](https://github.com/Magic-Man-us/projection-kit/blob/main/LICENSE).

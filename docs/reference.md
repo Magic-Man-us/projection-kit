@@ -350,6 +350,14 @@ Run `python scripts/check.py` from a checkout with Python 3.12+ and uv. The defa
 
 Use disposable databases only. The database flag requires both `PG_TEST_URL` and `MYSQL_TEST_URL`. The failover tests terminate their own writer sessions. The minimum dependency check resolves transitive dependencies afresh. Keep the locked runs as the reproducible baseline.
 
+## Publish a release
+
+Run the [release matrix](#maintenance-checks) on the commit you intend to tag. Check that the version in `pyproject.toml` is new on PyPI. The PyPI trusted publisher must match the owner `Magic-Man-us`, repository `projection-kit`, workflow `publish.yml` and environment `pypi`.
+
+Publish a stable GitHub release tagged `v<version>` at that commit. Leave the asset list empty. The [release workflow](../.github/workflows/publish.yml) checks the tag, builds both distributions, checks their metadata and runs the demo from the wheel. It attaches the packages and checksums to GitHub, then publishes those same packages to PyPI using the job’s short-lived identity. Pull requests that touch packaging run the build only.
+
+If publication fails, inspect the run and existing assets before retrying. For a PyPI authentication failure, check the trusted publisher settings and rerun only the failed job. Never move a published tag or replace a published version. Check both downloads against `SHA256SUMS` and install from PyPI in a fresh environment.
+
 ## Standards across sessions
 
 Start with [AGENTS.md](../AGENTS.md) for the ten replica requirements and the review process. Use the same file as context in tools that do not load it automatically. The [roadmap](roadmap.md) lists compatibility requirements and open work.
