@@ -538,6 +538,28 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
                     raise asyncio.CancelledError
             assert await owner.commit([edit("1", 1, "open")]) == 1
 
+    async def test_clean_exit_unlocks_before_socket_close(self) -> None:
+        """A delayed server disconnect must not block an immediate replacement."""
+        from sqlalchemy.ext.asyncio import AsyncConnection
+
+        close = AsyncConnection.close
+        marks: list[int] = []
+        retiring: AsyncConnection | None = None
+
+        async def check_release(conn: AsyncConnection) -> None:
+            try:
+                if conn is retiring:
+                    async with writer(Ticket, self.db, self.name) as replacement:
+                        marks.append(replacement.watermark)
+            finally:
+                await close(conn)
+
+        with patch.object(AsyncConnection, "close", check_release):
+            async with writer(Ticket, self.db, self.name) as owner:
+                await owner.commit([], 7)
+                retiring = owner._db
+        assert marks == [7]
+
     async def test_rebuilt_checkpoint_replaces_impossible_sequence(self) -> None:
         from projection_kit.recovery.bootstrap import prime
         from projection_kit.recovery.checkpoint import restore

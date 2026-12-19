@@ -187,6 +187,23 @@ async def _lock_session(conn: AsyncConnection, space: str, wait: bool) -> int:
         await asyncio.sleep(defaults.OWNER_RETRY_SECONDS)
 
 
+async def _unlock_session(conn: AsyncConnection, space: str) -> None:
+    """Wait for the server to unlock a retired writer before closing its socket."""
+    if conn.closed or conn.invalidated or conn.in_transaction():
+        return
+    unlock = text(
+        "SELECT pg_advisory_unlock(hashtextextended(:space,981723))"
+        if conn.dialect.name == "postgresql"
+        else "SELECT RELEASE_LOCK(:space)"
+    )
+    try:
+        await conn.scalar(unlock, {"space": space})
+    except SQLAlchemyError:
+        # A lost session releases its lock on disconnect. The exit stack still
+        # closes the unpooled connection and preserves the caller's exception.
+        record(logger, logging.WARNING, "writer.unlock_failed", "Closing writer session")
+
+
 @dataclass(frozen=True, slots=True)
 class Lease:
     """Committed partition position and fencing token bound to one connection."""
@@ -214,6 +231,7 @@ async def acquire_lease(db: AsyncEngine, partition: str, *, wait: bool) -> Async
         try:
             conn = await stack.enter_async_context(db.connect())
             session = await _lock_session(conn, space, wait)
+            stack.push_async_callback(_unlock_session, conn, space)
             async with conn.begin():
                 await conn.run_sync(_check_schema)
                 rec = (
