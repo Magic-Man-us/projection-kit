@@ -6,11 +6,11 @@ from pydantic import AliasChoices, BaseModel, Field, ValidationError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from projection_kit import Page, Scope, Settings, SQLite, open_projection
-from projection_kit.adapters import ModelAdapter
-from projection_kit.documents import DocumentRepository
-from projection_kit.ingestion import ChangeFeed
-from projection_kit.models import Snapshot
-from projection_kit.polling import RequestSource, SnapshotPoller
+from projection_kit.contracts.adapters import ModelAdapter
+from projection_kit.contracts.models import Snapshot
+from projection_kit.documents.repository import DocumentRepository
+from projection_kit.ingestion.feed import ChangeFeed
+from projection_kit.ingestion.polling import RequestSource, SnapshotPoller
 
 pytestmark = pytest.mark.integration
 scope = Scope(reader="worker", topics=frozenset({"team"}), policy_version="1")
@@ -122,7 +122,7 @@ def test_unversioned_record_retry_delete_and_restart(tmp_path: Path) -> None:
 
 
 def test_adapter_preserves_journal_order_and_checks_metadata() -> None:
-    from projection_kit.errors import RevisionConflict
+    from projection_kit.contracts.errors import RevisionConflict
 
     item = Record(id="a", state="old")
     adapter = mapping()

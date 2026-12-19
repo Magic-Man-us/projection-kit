@@ -12,8 +12,7 @@ from time import perf_counter
 
 from opentelemetry import metrics, trace
 
-from projection_kit.observability import Telemetry
-from projection_kit.observability.signals import Count
+from projection_kit.observability.signals import Count, Telemetry
 
 
 class Latency:

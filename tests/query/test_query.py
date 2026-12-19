@@ -5,12 +5,13 @@ import pytest
 
 from examples.tickets import Ticket, edit
 from projection_kit import Scope
-from projection_kit.catalog import Catalog, FilterField, Operator
-from projection_kit.engine import Engine
-from projection_kit.journal import Journal
-from projection_kit.query import Group, Predicate, View, compile_view, read
-from projection_kit.query.models import Scalar
-from projection_kit.replica import Replica
+from projection_kit.contracts.catalog import Catalog, FilterField, Operator
+from projection_kit.publication.engine import Engine
+from projection_kit.query.compiler import compile_view
+from projection_kit.query.models import Group, Predicate, Scalar, View
+from projection_kit.query.sqlite import read
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
 
 pytestmark = pytest.mark.integration
 
@@ -86,7 +87,7 @@ def test_nested_predicates_and_rejections() -> None:
 
 
 def test_catalog_index_plan_and_lifecycle() -> None:
-    from projection_kit.query import configure_indexes
+    from projection_kit.query.sqlite import configure_indexes
 
     catalog = Catalog(
         fields=(FilterField(key="status", label="Status", kind="string", operators=("eq",)),)
@@ -134,8 +135,8 @@ def test_mixed_json_types(
 ) -> None:
     import json
 
-    from projection_kit.catalog import LocalIndex
-    from projection_kit.query import configure_indexes
+    from projection_kit.contracts.catalog import LocalIndex
+    from projection_kit.query.sqlite import configure_indexes
 
     catalog = Catalog(
         fields=(
@@ -156,8 +157,9 @@ def test_mixed_json_types(
 
 
 def test_descending_keys_and_nested_index() -> None:
-    from projection_kit.models import Contract, Observation, Row
-    from projection_kit.query import configure_indexes
+    from projection_kit import Observation, Row
+    from projection_kit.contracts.models import Contract
+    from projection_kit.query.sqlite import configure_indexes
 
     class Details(Contract):
         score: int | None
@@ -193,7 +195,7 @@ def test_descending_keys_and_nested_index() -> None:
 
 
 def test_page_rejects_payload_under_wrong_key() -> None:
-    from projection_kit.errors import ReplayError
+    from projection_kit.contracts.errors import ReplayError
 
     with Journal(Ticket) as journal, Replica(Ticket) as replica:
         engine = Engine(journal)
@@ -213,7 +215,7 @@ def test_explicit_custom_field_on_committed_rows() -> None:
     from pydantic import BaseModel
 
     from projection_kit import Observation, Row
-    from projection_kit.query import configure_indexes
+    from projection_kit.query.sqlite import configure_indexes
 
     class Record(BaseModel):
         custom: dict[str, object]
@@ -260,8 +262,9 @@ def test_dataclass_catalog_matches_stored_keys_with_and_without_indexes(aliases:
     from pydantic import BaseModel, ConfigDict, Field, Json
     from pydantic.dataclasses import dataclass
 
-    from projection_kit.models import Cursor, Frame, Row
-    from projection_kit.query import configure_indexes
+    from projection_kit import Row
+    from projection_kit.contracts.models import Cursor, Frame
+    from projection_kit.query.sqlite import configure_indexes
 
     @dataclass(config=ConfigDict(serialize_by_alias=aliases, populate_by_name=True))
     class Details:
@@ -298,8 +301,8 @@ def test_numeric_limits_preserve_order_and_progress() -> None:
     from pydantic import BaseModel
 
     from projection_kit import Observation, Row
-    from projection_kit.models import Cursor, Frame
-    from projection_kit.query import configure_indexes
+    from projection_kit.contracts.models import Cursor, Frame
+    from projection_kit.query.sqlite import configure_indexes
 
     class Item(BaseModel):
         # Even if an earlier field disables portable repair, validate the whole row.
@@ -339,9 +342,9 @@ def test_numeric_limits_preserve_order_and_progress() -> None:
 
 
 def test_compound_index_uses_equality_prefix_and_stable_direction() -> None:
-    from projection_kit.catalog import LocalIndex
-    from projection_kit.plans import DatasetSettings
-    from projection_kit.query import configure_indexes, explain
+    from projection_kit.configuration.plans import DatasetSettings
+    from projection_kit.contracts.catalog import LocalIndex
+    from projection_kit.query.sqlite import configure_indexes, explain
 
     class Assigned(Ticket):
         team: str
@@ -383,9 +386,9 @@ def test_following_matches_offsets_even_when_boundary_disappears(
     direction: Literal["asc", "desc"], sort: str | None
 ) -> None:
     from projection_kit import Row
-    from projection_kit.catalog import LocalIndex
-    from projection_kit.models import Cursor, Frame
-    from projection_kit.query import configure_indexes
+    from projection_kit.contracts.catalog import LocalIndex
+    from projection_kit.contracts.models import Cursor, Frame
+    from projection_kit.query.sqlite import configure_indexes
 
     class Score(Ticket):
         details: dict[str, int | None]
@@ -441,7 +444,7 @@ def test_following_matches_offsets_even_when_boundary_disappears(
 
 def test_float_boundary_uses_sqlite_json_rounding() -> None:
     from projection_kit import Row
-    from projection_kit.models import Cursor, Frame
+    from projection_kit.contracts.models import Cursor, Frame
 
     class Sample(Ticket):
         rank: float

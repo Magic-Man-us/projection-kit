@@ -8,14 +8,12 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from ..configuration import defaults
-from ..configuration.writer import Server, Settings, SQLite
+from ..configuration.writer import Settings, SQLite
 from ..contracts.errors import WriterUnavailable, optional_dependency
 from ..contracts.models import require_model
 from ..contracts.sources import RetryDelay, Source
 from .engine import Engine
 from .snapshots import SnapshotProjection
-
-__all__ = ["SQLite", "Server", "Settings", "open_projection"]
 
 
 @asynccontextmanager
@@ -109,7 +107,8 @@ async def _storage[T: BaseModel](
                     engine._retire()
         return
     with optional_dependency(backend.kind, "sqlalchemy"):
-        from ..storage.sql import database, install, writer
+        from ..storage.server import database, install
+        from ..storage.sql import writer
 
     db = database(backend.url.get_secret_value(), ca_file=backend.ca_file)
     try:

@@ -8,10 +8,11 @@ from pydantic import BaseModel
 
 from examples.demo import Ticket, edit
 from projection_kit import Scope
-from projection_kit.destinations import deliver
-from projection_kit.emissions import Emission, EmissionDestination
-from projection_kit.engine import Engine
-from projection_kit.journal import Journal
+from projection_kit.destinations.delivery import deliver
+from projection_kit.emissions.delivery import EmissionDestination
+from projection_kit.emissions.events import Emission
+from projection_kit.publication.engine import Engine
+from projection_kit.storage.journal import Journal
 
 pytestmark = pytest.mark.integration
 SCOPE = Scope(reader="routing", topics=frozenset({"payments"}), policy_version="1")
@@ -81,7 +82,7 @@ def test_uncertain_send_reconciles_even_if_change_reverts(lost: bool) -> None:
 
 
 def test_sparse_and_explicit_null() -> None:
-    from projection_kit.adapters import ModelAdapter
+    from projection_kit.contracts.adapters import ModelAdapter
 
     class Record(BaseModel):
         status: str
@@ -119,8 +120,9 @@ def test_sparse_and_explicit_null() -> None:
 
 
 def test_cancelled_snapshot_and_overlapping_writer() -> None:
-    from projection_kit.errors import ReplayError
-    from projection_kit.models import Cursor, Frame, Row
+    from projection_kit import Row
+    from projection_kit.contracts.errors import ReplayError
+    from projection_kit.contracts.models import Cursor, Frame
 
     async def run() -> None:
         sent: list[Emission[Status]] = []
@@ -169,10 +171,74 @@ def test_invalid_envelope() -> None:
 
 
 @pytest.mark.database
+def test_install_refuses_unregistered_queue() -> None:
+    """A queue without a binding could contain deliveries for a different receiver."""
+    from sqlalchemy import Column, Text, text
+
+    from projection_kit.emissions.outbox import Outbox
+    from tests.support.reporting import reporting
+
+    async def run() -> None:
+        async with reporting(Column("status", Text)) as (db, table):
+            outbox = Outbox(db, table, Status, destination="routing")
+            queue = f"{table.schema}.routing_outbox"
+            async with db.begin() as conn:
+                await conn.exec_driver_sql(f"""
+                    CREATE TABLE {queue} (id text PRIMARY KEY, delivery_id bigint, changes jsonb);
+                    INSERT INTO {queue} VALUES ('A', 42, NULL)
+                """)
+            with pytest.raises(ValueError, match="contract"):
+                async with db.begin() as conn:
+                    await outbox.install(conn)
+            async with db.connect() as conn:
+                assert (await conn.execute(text(f"SELECT * FROM {queue}"))).one() == ("A", 42, None)
+
+    asyncio.run(run())
+
+
+@pytest.mark.database
+def test_install_requires_current_queue_and_explicit_binding() -> None:
+    from sqlalchemy import Column, Text, text
+    from sqlalchemy.exc import ProgrammingError
+
+    from projection_kit.emissions.outbox import Outbox
+    from tests.support.reporting import reporting
+
+    async def run() -> None:
+        async with reporting(Column("status", Text)) as (db, table):
+            outbox = Outbox(db, table, Status, destination="routing")
+            queue = f"{table.schema}.routing_outbox"
+            targets = f"{table.schema}.pk_emission_targets"
+            async with db.begin() as conn:
+                await outbox.install(conn)
+                await conn.execute(table.insert().values(id="A", status="open"))
+            with pytest.raises(ValueError, match="projection"):
+                async with db.begin() as conn:
+                    await conn.exec_driver_sql(f"""
+                        ALTER TABLE {targets} ALTER COLUMN wire_projection DROP NOT NULL;
+                        UPDATE {targets} SET wire_projection = NULL
+                    """)
+                    await outbox.install(conn)
+            for relation, field in ((queue, "retry_seconds"), (targets, "last_ack")):
+                with pytest.raises(ProgrammingError, match=field):
+                    async with db.begin() as conn:
+                        await conn.exec_driver_sql(f"ALTER TABLE {relation} DROP COLUMN {field}")
+                        await outbox.install(conn)
+            with pytest.raises(ProgrammingError, match="routing_outbox"):
+                async with db.begin() as conn:
+                    await conn.exec_driver_sql(f"ALTER TABLE {queue} RENAME TO archived")
+                    await outbox.install(conn)
+            async with db.connect() as conn:
+                assert await conn.scalar(text(f"SELECT delivery_id FROM {queue}")) == 1
+
+    asyncio.run(run())
+
+
+@pytest.mark.database
 def test_json_null_is_not_a_removal() -> None:
     from sqlalchemy import Column, Text, text
 
-    from projection_kit.outbox import Outbox
+    from projection_kit.emissions.outbox import Outbox
     from tests.support.reporting import reporting
 
     async def publish(event: Emission[Status]) -> None:
@@ -205,7 +271,7 @@ def test_selected_fields_and_status() -> None:
 
     from pydantic import Field
 
-    from projection_kit.adapters import ModelAdapter
+    from projection_kit.contracts.adapters import ModelAdapter
 
     class Item(BaseModel):
         name: str = Field(min_length=1)
@@ -278,8 +344,8 @@ def test_managed_durable_retry_and_numeric_updates() -> None:
     from sqlalchemy import Column
     from sqlalchemy.dialects.postgresql import JSONB
 
-    from projection_kit.adapters import ModelAdapter
-    from projection_kit.emissions import PostgreSQLDelivery
+    from projection_kit.contracts.adapters import ModelAdapter
+    from projection_kit.emissions.delivery import PostgreSQLDelivery
     from tests.support.reporting import reporting
 
     class Scores(BaseModel):
@@ -343,7 +409,7 @@ def test_base_example(capsys: pytest.CaptureFixture[str]) -> None:
 def test_misconfigured_receiver_cannot_advance_checkpoint() -> None:
     from sqlalchemy import Column, Text, text
 
-    from projection_kit.emissions import PostgreSQLDelivery
+    from projection_kit.emissions.delivery import PostgreSQLDelivery
     from tests.support.reporting import reporting
 
     async def publish(event: Emission[Status]) -> None:
@@ -380,8 +446,8 @@ def test_new_receiver_seeds_once_and_catches_up_before_sending() -> None:
     """Queue an existing view once and replace stale grants before releasing any rows."""
     from sqlalchemy import Column, Text
 
-    from projection_kit.emissions import PostgreSQLDelivery
-    from projection_kit.postgresql import PostgreSQLDestination
+    from projection_kit.destinations.postgresql import PostgreSQLDestination
+    from projection_kit.emissions.delivery import PostgreSQLDelivery
     from tests.support.reporting import reporting
 
     async def run() -> None:
@@ -425,7 +491,7 @@ def test_bridge_bootstraps_existing_report_once() -> None:
     """Seed a new destination without leaking fields or overwriting pending patches."""
     from sqlalchemy import Column, Text
 
-    from projection_kit.outbox import Outbox
+    from projection_kit.emissions.outbox import Outbox
     from tests.support.reporting import reporting
 
     class Changes(BaseModel, extra="forbid"):

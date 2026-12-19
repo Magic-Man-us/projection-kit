@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 from opentelemetry.sdk.metrics import MeterProvider
@@ -9,20 +10,21 @@ from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from pydantic import BaseModel, field_serializer
 
 from examples.tickets import Ticket, edit
-from projection_kit.client import ReplicaGroup, destination
-from projection_kit.engine import Engine
-from projection_kit.errors import ReplayError, StorageError
-from projection_kit.journal import Journal
+from projection_kit import Row
+from projection_kit.contracts.errors import ReplayError, StorageError
+from projection_kit.contracts.models import Chunk, Resume
 from projection_kit.merkle.fingerprint import fingerprint
 from projection_kit.merkle.tree import key_prefix
-from projection_kit.models import Chunk, Resume, Row
-from projection_kit.observability import Telemetry
+from projection_kit.observability.signals import Telemetry
+from projection_kit.publication.engine import Engine
 from projection_kit.recovery.checkpoint import checkpoint, restore
 from projection_kit.recovery.index import Index
 from projection_kit.recovery.protocol import Offer, Patch, repair_digest
 from projection_kit.recovery.stream import Session, repair
-from projection_kit.replica import Replica
 from projection_kit.replica import index as replica_index
+from projection_kit.replica.group import ReplicaGroup, destination
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
 from tests.support.merkle_reference import SCOPE, replica_tree
 
 pytestmark = pytest.mark.integration
@@ -169,6 +171,32 @@ def test_local_read_limit_is_independent_of_proof_size(monkeypatch: pytest.Monke
         assert len(local._answer(offer).leaves) == 2
         monkeypatch.setattr(replica_index, "MAX_LOCAL_ROWS", 1)
         assert local._answer(offer).decline
+
+
+def test_missing_prefix_declines_repair_until_snapshot_replacement() -> None:
+    with Journal(Ticket) as journal, Replica(Ticket) as local:
+        journal.apply([edit("one", 1, "open")])
+        frame = Engine(journal).sync(SCOPE)
+        receipt = Resume(cursor=frame.through, signature="a" * 64)
+        local.apply(frame, resume=receipt)
+        index = Index.build(SCOPE, frame.upserts, typed=True)
+        offer = Offer(
+            request_id="q",
+            projection="test",
+            nonce="a" * 32,
+            base=receipt.cursor,
+            through=receipt.cursor,
+            root=index.root,
+            branches=index.branches,
+        )
+        with local.db:
+            local.db.execute("UPDATE items SET prefix=NULL")
+        with pytest.raises(ReplayError, match="invalid repair prefix"):
+            list(local._leaves())
+        assert local._answer(offer).decline
+        assert local.resume == receipt
+        local.apply(frame, resume=receipt)
+        assert not local._answer(offer).decline
 
 
 def test_typed_repair_uses_one_json_projection() -> None:
@@ -406,3 +434,30 @@ def test_unchanged_batch_reuses_frozen_index() -> None:
     changed = frozen._apply([(item.key, None), (sibling.key, None)])
     assert changed.size == 0 and changed.node is None
     assert frozen.payload(item.key) and frozen.payload(sibling.key)
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "ALTER TABLE items DROP COLUMN leaf_v1",
+        "DROP TRIGGER repair_add; DROP TRIGGER repair_drop; DROP TRIGGER repair_edit; "
+        "DROP INDEX repair_range; ALTER TABLE items DROP COLUMN prefix",
+        "DROP TABLE items",
+    ],
+)
+def test_unsupported_replica_preserves_saved_receipt(tmp_path: Path, damage: str) -> None:
+    import sqlite3
+
+    path = tmp_path / "replica.db"
+    with Journal(Ticket) as journal, Replica(Ticket, path) as replica:
+        journal.apply([edit("a", 1, "open")])
+        frame = Engine(journal).sync(SCOPE)
+        receipt = Resume(cursor=frame.through, signature="a" * 64)
+        replica.apply(frame, resume=receipt)
+        replica.db.executescript(damage)
+        before = list(replica.db.iterdump())
+    with pytest.raises(StorageError, match="Unsupported SQLite schema for items"):
+        Replica(Ticket, path)
+    with closing(sqlite3.connect(path)) as db:
+        assert list(db.iterdump()) == before
+        assert db.execute("SELECT token FROM progress").fetchone() == (receipt.model_dump_json(),)

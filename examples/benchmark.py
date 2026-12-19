@@ -7,10 +7,10 @@ from time import perf_counter_ns, process_time
 
 from examples.tickets import Ticket, edit
 from projection_kit import Scope
-from projection_kit.engine import Engine
-from projection_kit.journal import Journal
-from projection_kit.models import Frame, Resume
-from projection_kit.replica import Replica
+from projection_kit.contracts.models import Frame, Resume
+from projection_kit.publication.engine import Engine
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
 
 
 def snapshot_samples() -> None:

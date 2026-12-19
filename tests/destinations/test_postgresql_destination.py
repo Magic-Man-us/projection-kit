@@ -6,10 +6,10 @@ from sqlalchemy import VARCHAR, Column, Table, Text, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from projection_kit import Observation, Scope, Settings, SQLite, open_projection
-from projection_kit.adapters import ModelAdapter
-from projection_kit.destinations import deliver
-from projection_kit.errors import ReplayError
-from projection_kit.postgresql import PostgreSQLDestination
+from projection_kit.contracts.adapters import ModelAdapter
+from projection_kit.contracts.errors import ReplayError
+from projection_kit.destinations.delivery import deliver
+from projection_kit.destinations.postgresql import PostgreSQLDestination
 from tests.support.reporting import reporting
 
 pytestmark = [pytest.mark.integration, pytest.mark.database]
@@ -137,10 +137,13 @@ def test_reject_lossy_keys_and_excluded_fields_before_install() -> None:
     from sqlalchemy import CHAR, MetaData
     from sqlalchemy.dialects.postgresql import CITEXT
 
-    from projection_kit.sql import database
+    from projection_kit.storage.server import database
 
     class Hidden(BaseModel):
         status: str = Field(exclude=True)
+
+    class SometimesHidden(BaseModel):
+        status: str = Field(exclude_if=lambda status: status == "closed")
 
     db = database("postgresql+psycopg://localhost/unused")
     for kind in (CHAR(6), CITEXT(), Text()):
@@ -150,6 +153,8 @@ def test_reject_lossy_keys_and_excluded_fields_before_install() -> None:
         if type(kind) is Text:
             with pytest.raises(ValueError, match="status"):
                 PostgreSQLDestination(db, table, Hidden)
+            with pytest.raises(ValueError, match="status"):
+                PostgreSQLDestination(db, table, SometimesHidden)
         else:
             with pytest.raises(ValueError, match="primary key"):
                 PostgreSQLDestination(db, table, Report)

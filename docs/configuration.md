@@ -12,19 +12,29 @@ For one embedded writer, omit settings for temporary SQLite or use `Settings(bac
 | --- | --- |
 | Writer Settings | Recent capacity 1,024 changes, journal retention 20,000 changes, snapshot chunks 100 rows. Direct engines and journals share these defaults. |
 | SQLite and Server | SQLite path `:memory:`. Server requires a partition and URL, supports an optional CA file and permits 8 concurrent snapshot builds by default. Set `Server.snapshot_bytes` to bound each temporary file in bytes (default 256 MiB). See [storage limits](operations.md#configure-storage). |
-| open_projection | No source by default. Both wait and initialize default to false. Waiting retries ownership every 250 ms. Set an application startup deadline if needed. SQLite creates its own schema. |
+| open_projection | No source by default. Both wait and initialize default to false. Waiting retries ownership every 250 ms. Set an application startup deadline if needed. SQLite creates new stores. See [existing schemas](operations.md#upgrade-existing-storage) before upgrading. |
 | PollSettings | `interval` 1 s between requests, `scan_interval` and `reconcile_seconds` unset, overlap 5,000 ms and checkpoint 60,000 ms. Initial managed scan must succeed. Later connection, timeout and transient source errors back off from 1 s to 60 s, doubling until success. Other failures propagate. |
-| Specialized adapters | SnapshotPoller interval 60 s. WindowPoller interval 1 s, overlap 5 s, reconciliation 86,400 s, progress checkpoint cadence `checkpoint_seconds=60`. Set it to 0 to save every page. Phase transitions still save immediately. ChangeFeed interval 1 s, 100 records per batch, up to 1,000 batches per scan. Pass adapter-specific options to their constructors. |
+| Specialized adapters | SnapshotPoller interval 60 s. WindowPoller uses PollSettings with a default sweep every 86,400 s. Set `checkpoint_ms=0` to persist every page. Continuations and phase transitions always save immediately. ChangeFeed interval 1 s, 100 records per batch, up to 1,000 batches per scan. Pass adapter-specific options to their constructors. |
 | Custom polling | Pass a retry callback to the managed writer or use `run_polling(job.scan, retry_delay=...)` or `WindowPoller.run(retry_delay=...)` for standalone scans. The application owns network timeouts and provider-specific retry headers. |
 | HTTP host | Supply identity, authorization and at least 32 signing bytes. Audit defaults to the kit audit logger and can be disabled with None. Payload sharing defaults off. Multiplex grants use the heartbeat budget. The host bounds single-channel authorization. |
 | StreamSettings | Server heartbeat 15 s, maximum 300 s. A blocked server write has its own `send_timeout` of 30 s per send. Workspace idle read 330 s, strictly longer than heartbeat. Repair POST budget 5 s within which HTTPX timeouts still apply. Stream connect, pool and write timeouts come from HTTPX. |
-| Reconnection | Workspace and retry-enabled multiplex channels start at 0.25 s, double to 15 s and reset on successful progress. Terminal denials retire affected channels. Legacy heartbeat and timing are mutually exclusive. Embedded watch accepts a positive finite heartbeat. |
+| Reconnection | Workspace and retry-enabled multiplex channels start at 0.25 s, double to 15 s and reset on successful progress. Terminal denials retire affected channels. Embedded `watch` accepts a positive finite heartbeat. |
 | Workspace | Application supplies URL, identity, directory, dedicated HTTP client and subscriptions. Readiness timeout 30 s per call. Timeout leaves the stream running. Close retains replicas unless clear is requested. |
 | Local views and documents | View offset 0, optional exclusive page position, limit 100 (maximum 10,000), expressions up to 128 nodes and membership up to 256 values. Managed final snapshot installs and local repository reads requesting over 1,000 rows share four worker slots per process. Smaller reads, intermediate chunks and live deltas bypass this limit. Final installs wait before opening the SQLite transaction. Closing a workspace withdraws a queued install and joins any install already in progress. Cancelling a queued request frees its workspace worker. An admitted query retains its slot until it finishes. Each client still serializes its own SQLite work. Up to 500 mutations per request. Receipt retention is unlimited unless configured. Explicit cleanup batches default to 500. |
 
+### Set HTTP timing
+
+Import `StreamSettings` from `projection_kit.configuration.timing`. In 0.6.0, pass `timing=StreamSettings(heartbeat=10)` to `create_app` or `create_multiplex_app` from `projection_kit.transport.api`. The HTTP factories no longer accept a separate `heartbeat` argument. Omit `timing` for defaults. Explicit `None` and dictionaries raise `TypeError`. On the workspace, keep `read_timeout` longer than the publisher heartbeat.
+
 ### Reuse one polling policy
 
-For a managed writer, supply `Settings(backend=backend, polling=policy)` to `open_projection`. A registry can reuse the same policy with `Poller(writer, source, settings=policy)`. Use either a `PollSettings` instance or individual arguments such as `interval=0.5`. Mixing the two raises `ValueError`. With an incremental `source`, `open_projection` rejects `reconcile_seconds` before acquiring the writer lock or creating database files. Set that option only for a `WindowPoller`.
+Import `PollSettings` from `projection_kit.configuration.writer`. Create a policy such as `policy = PollSettings(interval=0.5, overlap_ms=5000, checkpoint_ms=60000)`.
+
+- For a managed writer, pass `Settings(backend=backend, polling=policy)` to `open_projection`.
+- For a standalone incremental job, use `Poller(writer, source, settings=policy)`.
+- For [resumable windows](ingestion.md#resume-a-paged-window), use `WindowPoller(source, progress, settings=policy)`. Only this poller accepts a policy with `reconcile_seconds`. An incremental writer rejects it before opening storage.
+
+In 0.6.0, move individual `Poller` and `WindowPoller` pacing arguments into `PollSettings`. Convert window overlap and checkpoint durations from seconds to milliseconds. Request and scan intervals remain in seconds.
 
 Pass application code separately with `open_projection(Item, settings, source=source, retry_delay=delay)` or `job.running(retry_delay=delay)`. Startup must finish a successful scan before serving. A startup error propagates immediately. After startup, the callback replaces the default retry decision for each failed scan. It receives the exception and a one-based attempt number that resets after success. Return a finite positive delay in seconds, or `None` to propagate the error. Supplying a callback without a source raises `ValueError`. See the [retry and settings tests](../tests/configuration/test_configuration.py).
 
@@ -61,7 +71,7 @@ Use `_env_prefix="TICKETS_"` to isolate one writer from another. To use an exist
 ```python
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from projection_kit import Settings
-from projection_kit.timing import StreamSettings
+from projection_kit.configuration.timing import StreamSettings
 
 
 class AppSettings(BaseSettings):
@@ -82,7 +92,7 @@ Replace the example's `database_url()` with your application's synchronous secre
 
 ## Configure multiple datasets
 
-For application-owned values, import `DatasetPlan` and `DatasetSettings` from `projection_kit.plans`. Pass `DatasetPlan(projections={"tickets": DatasetSettings()})` to `ProjectionClient(plan=...)` alongside the usual connection arguments. This reads no files or environment variables.
+For application-owned values, import `DatasetPlan` and `DatasetSettings` from `projection_kit.configuration.plans`. Pass `DatasetPlan(projections={"tickets": DatasetSettings()})` to `ProjectionClient(plan=...)` alongside the usual connection arguments. This reads no files or environment variables.
 
 For environment overrides and YAML, install `projection-kit[settings]` and save this as `projections.yaml`. Both paths use the same validation. Supply at least one lowercase dataset name. An empty entry uses defaults.
 
@@ -95,7 +105,7 @@ projections:
 ```
 
 ```python
-from projection_kit.environment import ProjectionPlan
+from projection_kit.configuration.environment import ProjectionPlan
 
 plan = ProjectionPlan.load("projections.yaml")
 users = plan.active["users"].writer(directory_backend)

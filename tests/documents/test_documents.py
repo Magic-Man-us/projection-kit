@@ -17,15 +17,10 @@ from pydantic import (
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
-from projection_kit.documents import (
-    DocumentRepository,
-    Mutation,
-    PruneResult,
-    RetentionPolicy,
-    WriteRequest,
-)
-from projection_kit.errors import RevisionConflict
-from projection_kit.ingestion import Revision
+from projection_kit.contracts.errors import RevisionConflict
+from projection_kit.documents.models import Mutation, PruneResult, RetentionPolicy, WriteRequest
+from projection_kit.documents.repository import DocumentRepository
+from projection_kit.ingestion.feed import Revision
 
 pytestmark = pytest.mark.integration
 
@@ -185,8 +180,8 @@ async def exercise(url: str) -> None:
 def test_strict_json_roundtrip_and_rollback(tmp_path: Path) -> None:
     from uuid import UUID
 
-    from projection_kit.errors import StorageError
-    from projection_kit.models import Contract
+    from projection_kit.contracts.errors import StorageError
+    from projection_kit.contracts.models import Contract
 
     class Artifact(Contract):
         job: UUID
@@ -254,7 +249,7 @@ from dataclasses import dataclass
 from pydantic import BaseModel, ConfigDict, Field, Json, with_config
 from sqlalchemy.ext.asyncio import create_async_engine
 from projection_kit.replica.group import query_data
-from projection_kit.documents import DocumentRepository
+from projection_kit.documents.repository import DocumentRepository
 
 @dataclass(frozen=True)
 class Group:
@@ -290,9 +285,7 @@ def document(case):
     teams = frozenset(["abc", "def", "ghi", "jkl"])
     tags = frozenset({"red", "green", "blue", "alpha", "beta"})
     value = Build(GROUP=Group(tags), TEAMS=teams, MEMBERS={42: teams})
-    # Pydantic 2.10 leaves standard dataclass fields unaliased.
-    wire = value.model_dump(mode="json", by_alias=True)
-    tag_key, = wire["GROUP"]
+    tag_key, = value.model_dump(mode="json", by_alias=True)["GROUP"]
     assert query_data(value).root["GROUP"] == {tag_key: sorted(tags)}
     return value
 
@@ -323,18 +316,13 @@ asyncio.run(main())
         )
 
 
-def test_partially_normalized_receipt() -> None:
-    """Older writers sorted native sets but left Json[set] in iteration order."""
-    from unittest.mock import patch
+@pytest.mark.parametrize("native", [[9, 2], [2, 9]], ids=["raw", "partially-sorted"])
+def test_noncanonical_receipt_rejects_retry_without_writes(native: list[int]) -> None:
+    from projection_kit.contracts.identity import encode_identity, identity_hash
 
     class Mixed(BaseModel):
         native: set[int]
         embedded: Json[set[int]]
-
-    def old_dump(model: BaseModel, **options: object) -> dict[str, object]:
-        data = model.model_dump(mode="json", round_trip=True)
-        data["records"][0]["value"]["native"].sort()
-        return data
 
     async def check() -> None:
         db = create_async_engine("sqlite+aiosqlite://")
@@ -342,21 +330,33 @@ def test_partially_normalized_receipt() -> None:
             repo = DocumentRepository(Mixed, db, partition="test", collection="mixed")
             await repo.install()
             value = Mixed.model_validate_json('{"native":[9,2],"embedded":"[9,2]"}')
-            with patch("projection_kit.contracts.identity.identity_data", old_dump):
-                receipt = await repo.upsert("one", value, request_id="upgrade")
-            assert await repo.upsert("one", value, request_id="upgrade") == receipt
-            value.embedded.add(3)
+            receipt = await repo.upsert("one", value, request_id="same")
+            assert await repo.upsert("one", value, request_id="same") == receipt
+            changed = value.model_copy(update={"embedded": value.embedded | {3}})
             with pytest.raises(RevisionConflict):
-                await repo.upsert("one", value, request_id="upgrade")
+                await repo.upsert("one", changed, request_id="same")
+
+            # An unordered set in a JSON string also has to be canonical.
+            record = {"key": "one", "value": {"native": native, "embedded": "[9,2]"}}
+            digest = identity_hash(encode_identity({"request_id": "same", "records": [record]}))
+            async with db.begin() as conn:
+                await conn.execute(
+                    text("UPDATE pk_document_receipts SET digest=:digest"), {"digest": digest}
+                )
+            with pytest.raises(RevisionConflict):
+                await repo.upsert("one", value, request_id="same")
+            async with db.connect() as conn:
+                stored = await conn.scalar(text("SELECT digest FROM pk_document_receipts"))
+                assert stored == digest
+            assert await repo.get("one") == value
+            assert (await repo.upsert("two", value)).first == receipt.last + 1
         finally:
             await db.dispose()
 
     asyncio.run(check())
 
 
-def test_ordered_document_fields_and_legacy_receipts() -> None:
-    from unittest.mock import patch
-
+def test_reordering_list_fields_conflicts_with_retained_receipt() -> None:
     class OrderedBuild(BaseModel):
         stages: list[str]
         tags: frozenset[str]
@@ -367,17 +367,13 @@ def test_ordered_document_fields_and_legacy_receipts() -> None:
             repo = DocumentRepository(OrderedBuild, db, partition="tenant", collection="builds")
             await repo.install()
             value = OrderedBuild(stages=["build", "test"], tags=frozenset({"ci", "prod", "dev"}))
-            with patch(
-                "projection_kit.contracts.identity.identity_data",
-                lambda model, **kwargs: model.model_dump(mode="json", round_trip=True),
-            ):
-                original = await repo.upsert("one", value, request_id="legacy")
-            assert await repo.upsert("one", value, request_id="legacy") == original
+            original = await repo.upsert("one", value, request_id="same")
+            assert await repo.upsert("one", value, request_id="same") == original
             with pytest.raises(RevisionConflict):
                 await repo.upsert(
                     "one",
                     value.model_copy(update={"stages": ["test", "build"]}),
-                    request_id="legacy",
+                    request_id="same",
                 )
             assert await repo.get("one") == value
         finally:
@@ -418,7 +414,7 @@ def test_bare_document_model_rejected_at_registration() -> None:
     from sqlalchemy import column, true
     from sqlalchemy.ext.asyncio import AsyncConnection
 
-    from projection_kit.inventory import DatabaseSource, InventoryColumns
+    from projection_kit.ingestion.inventory import DatabaseSource, InventoryColumns
 
     with pytest.raises(TypeError, match="concrete"):
         DocumentRepository(BaseModel, Mock(spec=AsyncEngine), partition="a", collection="tickets")

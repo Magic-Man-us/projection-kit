@@ -10,7 +10,7 @@ from ..contracts.errors import RevisionConflict
 from ..contracts.identity import MAX_POSITION, identity_data
 from ..contracts.models import Change, Contracts, Observation, Row, same_fields
 from ..merkle.fingerprint import stored_leaf
-from ..observability import telemetry
+from ..observability.signals import telemetry
 
 type Revisions[T: BaseModel] = dict[str, dict[int, Observation[T]]]
 

@@ -6,7 +6,6 @@ from typing import ClassVar
 
 __all__ = [
     "PaginationError",
-    "ProjectionError",
     "ReplayError",
     "RevisionConflict",
     "StorageError",

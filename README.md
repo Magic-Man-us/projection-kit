@@ -21,6 +21,8 @@ Imagine a support system with 100,000 tickets. A dashboard and an agent both nee
 
 ## Quick start
 
+**Upgrading to 0.6.0?** Review the [breaking import and storage changes](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/reference.md#migrating-existing-imports) before switching writers.
+
 With Python 3.12+ and [uv](https://docs.astral.sh/uv/getting-started/installation/), install the base package with `uv add projection-kit`. For the ticket service and workspace, use `uv add "projection-kit[client,http]"`.
 
 **[Install from a wheel](https://github.com/Magic-Man-us/projection-kit/blob/main/docs/getting-started.md#install-outside-the-repository)** or run the [ticket demo](https://github.com/Magic-Man-us/projection-kit/blob/main/examples/demo.py) from the repository root.

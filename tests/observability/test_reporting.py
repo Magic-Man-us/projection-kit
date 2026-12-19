@@ -14,9 +14,10 @@ from opentelemetry.proto.collector.metrics.v1.metrics_service_pb2 import ExportM
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceRequest
 
 from examples.tickets import Ticket, edit
-from projection_kit.engine import Engine
-from projection_kit.journal import Journal
-from projection_kit.observability import reporting, telemetry
+from projection_kit.observability.reporting import reporting
+from projection_kit.observability.signals import telemetry
+from projection_kit.publication.engine import Engine
+from projection_kit.storage.journal import Journal
 
 
 @pytest.mark.integration

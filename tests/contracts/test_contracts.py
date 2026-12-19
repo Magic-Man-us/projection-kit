@@ -11,10 +11,10 @@ import pytest
 from pydantic import BaseModel, Field, ValidationError, create_model
 
 from projection_kit import Observation, Row, Scope
-from projection_kit.engine import Engine
-from projection_kit.journal import Journal
-from projection_kit.models import Frame
-from projection_kit.replica import Replica
+from projection_kit.contracts.models import Frame
+from projection_kit.publication.engine import Engine
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
 
 
 class Build(BaseModel):
@@ -41,8 +41,8 @@ class ContractTests(unittest.TestCase):
                     [
                         sys.executable,
                         "-c",
-                        "import sys,json,projection_kit.wire,projection_kit.adapters,"
-                        "projection_kit.destinations; print(json.dumps(list(sys.modules)))",
+                        "import sys,json,projection_kit.contracts.wire,projection_kit.contracts.adapters,"
+                        "projection_kit.destinations.delivery; print(json.dumps(list(sys.modules)))",
                     ],
                     text=True,
                 )
@@ -86,9 +86,9 @@ import sys
 from typing import get_type_hints
 from pydantic import TypeAdapter, ConfigDict
 sys.modules["pydantic_settings"] = None
-from projection_kit.workspace import ProjectionClient
+from projection_kit.workspace.client import ProjectionClient
 hints = get_type_hints(ProjectionClient.__init__)
-from projection_kit.plans import DatasetPlan, DatasetSettings
+from projection_kit.configuration.plans import DatasetPlan, DatasetSettings
 assert hints["plan"] == DatasetPlan | None
 TypeAdapter(ProjectionClient.__init__, config=ConfigDict(arbitrary_types_allowed=True))
 assert DatasetPlan(projections={"users": DatasetSettings()}).active["users"].enabled
@@ -110,18 +110,18 @@ import sys
 from projection_kit.contracts.errors import optional_dependency
 
 for feature, package, extra in (
-    ("workspace", "httpx_sse", "client"),
-    ("api", "fastapi", "http"),
-    ("environment", "pydantic_settings", "settings"),
-    ("documents", "sqlalchemy", "documents"),
-    ("sql", "sqlalchemy", "postgresql"),
+    ("workspace.client", "httpx_sse", "client"),
+    ("transport.api", "fastapi", "http"),
+    ("configuration.environment", "pydantic_settings", "settings"),
+    ("documents.repository", "sqlalchemy", "documents"),
+    ("storage.sql", "sqlalchemy", "postgresql"),
 ):
     sys.modules[package] = None
     try:
         importlib.import_module("projection_kit." + feature)
     except ModuleNotFoundError as error:
         assert error.name == package and f"projection-kit[{extra}]" in str(error), error
-        if feature == "sql":
+        if feature == "storage.sql":
             assert "projection-kit[mysql]" in str(error)
     else:
         raise AssertionError(feature)

@@ -2,9 +2,9 @@
 
 ## Stabilization baseline
 
-- Preserve the [ten root imports](../tests/contracts/test_public_api.py), [module imports](reference.md#frozen-import-surface) and documented call patterns for publishing, subscribing and reading. Keep configuration sources and telemetry destinations application-owned.
-- Keep request IDs mandatory for sync and document writes. The [configuration checks](../tests/configuration/test_configuration.py) verify that the SQLite path default stays local to storage, including on Pydantic 2.10.
-- Keep existing journals, replica files, request receipts and signed cursors usable. Document any intentional migration or rebuild before shipping it.
+- Preserve the [ten root imports](../tests/contracts/test_public_api.py), [module imports](reference.md#public-imports) and documented call patterns for publishing, subscribing and reading. Keep configuration sources and telemetry destinations application-owned.
+- Keep request IDs mandatory for sync and document writes. The [configuration checks](../tests/configuration/test_configuration.py) verify that the SQLite path default stays local to storage.
+- Use the [0.6.0 upgrade guide](reference.md#migrating-existing-imports) when moving callers and stored data. Reject unsupported layouts without rewriting them.
 - The [HTTP tests](../tests/transport/test_server.py) pin the required sync fields, event names, revocation error and a synthetic receipt captured from a wheel rebuilt from the 0.5.0 source. The tests reopen the replica and resume delivery. Preserve the old receipt as a compatibility check when adding a new version.
 - Use one to ten workspaces for routine checks. Run the [release matrix](reference.md#maintenance-checks) before publishing. Record larger performance experiments separately when an application needs them.
 
@@ -23,12 +23,15 @@ A projection is a collection of typed records with stable keys. A snapshot descr
 
 ## Package organization
 
-The [component map](reference.md#find-the-implementation) pairs the 16 owners with their tests. The [installed-package checks](../tests/contracts/test_architecture.py) reject implementation code in compatibility modules, private imports between owners and runtime import cycles. The [API checks](../tests/contracts/test_public_api.py) pin the ten root names and 30 documented module surfaces. No database or wire migration is required. Operators with per-module log filters can use the [logger migration table](observability.md).
+Version 0.6.0 removes the 21 flat forwarding modules. The installed wheel and source archive contain the same 87 package files. All 21 retired paths failed to import in a clean installation. See the [upgrade guide](reference.md#migrating-existing-imports) for changes to imports, polling, stream settings and persisted state.
 
-- [Workspace regressions](../tests/workspace/test_workspace.py) preserve existing database filenames and verify that a failed multi-file startup releases acquired locks.
+The [component map](reference.md#find-the-implementation) pairs the 16 owners with their tests. The [installed-package checks](../tests/contracts/test_architecture.py) reject forwarding modules, subpackage re-exports, private imports between owners and runtime import cycles. The [API checks](../tests/contracts/test_public_api.py) verify one documented path per public name and check editor help. Operators with per-module log filters can use the [logger migration table](observability.md).
+
+- In a local upgrade from 0.5.2, SQLite, PostgreSQL and MySQL journals retained progress and served the next edit as a delta. A pending PostgreSQL emission kept its delivery ID and a repeated document request returned its original receipt.
+- [Workspace regressions](../tests/workspace/test_workspace.py) check filenames against the defining model module and verify that a failed multi-file startup releases acquired locks.
 - [Replay regressions](../tests/synchronization/test_replay.py) check grant changes, journal gaps and changes of generation.
 - All 17 TypeScript client tests passed. The six generated TypeScript files and JSON contract bundle matched the pre-move outputs byte for byte.
-- With 100 simultaneous workspaces reading 2,000 authorized rows each from 100,000 source records, all readers verified their data. In one local run, 21 cold starts exceeded the default 30-second wait and no resumed reader did. The cold-start issue remains open.
+- With 100 simultaneous workspaces reading 2,000 authorized rows each from 100,000 source records, all readers verified their data. In the 0.6.0 local run, 19 cold starts exceeded the default 30-second wait and no resumed reader did. The cold-start issue remains open.
 
 ## Prior verification
 
@@ -42,4 +45,4 @@ See [0.5.1 verification](verification-0-5-1.md) for the earlier compatibility ch
 
 ## Release automation
 
-The [publishing workflow](../.github/workflows/publish.yml) builds one pair of distributions for GitHub and PyPI. Local checks rejected four incorrect tags, verified both archives with Twine and ran the installed demo. A live release is required to verify the PyPI trust configuration.
+The [publishing workflow](../.github/workflows/publish.yml) builds one pair of distributions for GitHub and PyPI. Local checks rejected four incorrect tags, verified both archives with Twine and ran the installed demo. Verify the release artifacts and PyPI listing after publishing.

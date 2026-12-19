@@ -9,8 +9,9 @@ import pytest
 
 from examples.tickets import Ticket, edit
 from projection_kit import Observation, Scope
-from projection_kit.engine import Checkpoint, Engine, SnapshotProjection
-from projection_kit.journal import Journal
+from projection_kit.publication.engine import Engine
+from projection_kit.publication.snapshots import Checkpoint, SnapshotProjection
+from projection_kit.storage.journal import Journal
 from tests.support.merkle_reference import tree_from_rows
 
 pytestmark = pytest.mark.integration
@@ -58,7 +59,7 @@ def test_embedded_checkpoint(tmp_path: Path) -> None:
 
 
 def test_moving_checkpoint_and_visibility() -> None:
-    from projection_kit.errors import ReplayError
+    from projection_kit.contracts.errors import ReplayError
 
     async def exercise() -> None:
         scope = Scope(reader="a", policy_version="1", topics=frozenset({"payments"}))
@@ -86,8 +87,8 @@ def test_moving_checkpoint_and_visibility() -> None:
 def test_collect_stages_complete_snapshot_and_delta() -> None:
     from collections.abc import AsyncGenerator, Callable
 
-    from projection_kit.errors import ReplayError
-    from projection_kit.models import Frame
+    from projection_kit.contracts.errors import ReplayError
+    from projection_kit.contracts.models import Frame
 
     async def exercise() -> None:
         scope = Scope(reader="a", policy_version="1", topics=frozenset({"payments"}))
@@ -242,7 +243,7 @@ def test_checkpoint_and_stream_respect_the_same_seed_limit(limit: str) -> None:
 
 
 def test_cold_checkpoint_skips_spooling_and_warm_saves_retry() -> None:
-    from projection_kit.errors import StorageError
+    from projection_kit.contracts.errors import StorageError
 
     async def exercise() -> None:
         scope = Scope(reader="a", policy_version="1", topics=frozenset({"payments"}))
@@ -274,7 +275,7 @@ def test_cold_checkpoint_skips_spooling_and_warm_saves_retry() -> None:
 
 
 def test_checkpoint_save_cannot_mark_a_newer_head_persisted() -> None:
-    from projection_kit.errors import ReplayError
+    from projection_kit.contracts.errors import ReplayError
 
     async def exercise() -> None:
         scope = Scope(reader="a", policy_version="1", topics=frozenset({"payments"}))

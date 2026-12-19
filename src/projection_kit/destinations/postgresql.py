@@ -114,7 +114,7 @@ class PostgreSQLDestination[S: BaseModel, T: BaseModel]:
         ):
             raise ValueError("model fields must select non-key destination columns")
         for name, field in model.model_fields.items():
-            if field.exclude or getattr(field, "exclude_if", None) is not None:
+            if field.exclude or field.exclude_if is not None:
                 raise ValueError(
                     f"excluded field {name!r} cannot be mirrored, use a narrower model"
                 )

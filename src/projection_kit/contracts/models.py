@@ -18,22 +18,8 @@ from pydantic_core import core_schema
 from ..synchronization.history import decode_history
 from .identity import MAX_POSITION, same_value
 
-__all__ = [
-    "Change",
-    "Chunk",
-    "Contract",
-    "Contracts",
-    "Cursor",
-    "Frame",
-    "Observation",
-    "Page",
-    "Resume",
-    "Row",
-    "Scope",
-    "Snapshot",
-]
+__all__ = ["Change", "Chunk", "Contract", "Contracts", "Cursor", "Frame", "Resume", "Snapshot"]
 
-# Immutable metadata prevents defaults leaking across fields on Pydantic 2.10.
 Key = Annotated[str, StringConstraints(min_length=1)]
 Position = Annotated[int, Field(ge=0, le=MAX_POSITION)]
 PositivePosition = Annotated[Position, Field(gt=0)]
@@ -413,7 +399,7 @@ class Contracts[T: BaseModel]:
         """Decode a complete journal interval for replay.
 
         Args:
-            records: Ordered payloads and checksums. Legacy rows require a fresh snapshot.
+            records: Ordered payloads and checksums. Rows without a valid checksum require a fresh snapshot.
             generation: Stable journal identity across writer restarts.
             start: Last sequence already applied.
             end: Last sequence required, inclusive.

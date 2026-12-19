@@ -3,8 +3,9 @@
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
+from os import PathLike
 from pathlib import Path
-from typing import Literal, Self
+from typing import Self
 
 from ..contracts.errors import StorageError, WriterUnavailable
 
@@ -36,19 +37,54 @@ def ownership(path: Path | None) -> Iterator[None]:
         yield
 
 
-def install_leaf(db: sqlite3.Connection, table: Literal["current", "items"]) -> None:
-    """Old rows remain explicitly unindexed until replaced."""
-    if not db.execute(
-        "SELECT 1 FROM pragma_table_info(?) WHERE name='leaf_v1'", (table,)
-    ).fetchone():
-        db.execute(f"ALTER TABLE {table} ADD COLUMN leaf_v1 BLOB")
-
-
 class SQLiteStore:
     """Own a connection for the lifetime of a journal or local replica."""
 
     db: sqlite3.Connection
     closed = False
+
+    @contextmanager
+    def _initialize(
+        self, path: str | PathLike[str], tables: dict[str, dict[str, str]], *, wal: bool = False
+    ) -> Iterator[bool]:
+        """Create an empty store atomically or check its layout before touching durable data.
+
+        Both writers and replicas own dedicated files. A partial set of tables
+        must never be treated as a new store with a fresh generation or receipt.
+        Only declarations supplied by the adapter enter SQL identifiers.
+        """
+        self.db = sqlite3.connect(path)
+        try:
+            fresh = self.db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone() is None
+            if not fresh:
+                for table, fields in tables.items():
+                    actual = [
+                        (name, kind, bool(required), bool(key))
+                        for _, name, kind, required, _, key in self.db.execute(
+                            "SELECT * FROM pragma_table_info(?)", (table,)
+                        )
+                    ]
+                    expected = [
+                        (name, spec.split()[0], "NOT NULL" in spec, "PRIMARY KEY" in spec)
+                        for name, spec in fields.items()
+                    ]
+                    if actual != expected:
+                        raise StorageError(
+                            f"Unsupported SQLite schema for {table}. "
+                            "Migrate the file offline or use a new path."
+                        )
+            if wal:
+                self.db.execute("PRAGMA journal_mode=WAL")
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                if fresh:
+                    for table, fields in tables.items():
+                        columns = ", ".join(f"{name} {spec}" for name, spec in fields.items())
+                        self.db.execute(f"CREATE TABLE {table} ({columns})")
+                yield fresh
+        except BaseException:
+            self.db.close()
+            raise
 
     def __enter__(self) -> Self:
         """Use the SQLite connection opened during construction.

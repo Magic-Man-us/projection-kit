@@ -2,7 +2,7 @@
 
 **How can a replica with 100,000 tickets find one stale ticket?** Each visible row has a fingerprint. A Merkle tree combines pairs of fingerprints until one 32-byte digest remains. This **root** summarizes the authorized collection. If two compatible roots match, the replicas agree on the hashed content, assuming no hash collision and intact indexes. If they differ, compare smaller parts of the tree to find the disagreement.
 
-The [ring and journal](reference.md#where-responsibilities-live) answer “What happened since my cursor?” The tree answers “Which visible records differ now?” Projection Kit tries replay first. A repair can recover the final state even if intermediate changes have expired. Applications keep the same subscription API.
+The [ring and journal](reference.md#where-responsibilities-live) answer “What happened since my cursor?” The tree answers “Which visible records differ now?” Projection Kit tries replay first. A repair can recover the final state even if intermediate changes have expired. Applications subscribe once and let the kit choose the recovery path.
 
 [One edit](#follow-one-edit) · [Hash math](#how-the-hashes-work) · [Repair cost](#what-a-replica-actually-reads) · [Reproduce](#reproduce-the-four-ticket-example) · [Measurements](performance.md#frozen-recovery-bucket-copies) · [Protocol](#scoped-targeted-repair)
 
@@ -167,9 +167,9 @@ hide a changed value.
 
 ### Upgrade existing stores
 
-Run the existing SQL `install(db)` step once with schema privileges before starting upgraded writers. Stop old writers before switching. An older SQL upsert could otherwise replace a payload while preserving a stale digest. SQLite owners add the column on open. Upgrade clients sharing the same database together. Older SQLite code uses positional inserts and cannot write the expanded schema.
+Follow the [storage upgrade procedure](operations.md#upgrade-existing-storage) before changing writers or opening an older replica. Version 0.6.0 expects the leaf and repair columns to exist in populated stores. It no longer adds columns or computes missing key prefixes on startup.
 
-Existing records keep their payload and receive a null digest. Unsupported numbers also produce a null digest. A missing or malformed digest makes the whole candidate root unavailable. Never silently exclude a record from a comparison. A replacement snapshot repopulates supported local leaves. Server leaves populate on subsequent writes. Adding the leaf column does not rehash existing payloads. Separately, the first server journal upgrade that adds SQLite’s indexed key prefix visits every live key and writes its prefix. Allow time and disk space for that one-time backfill before serving traffic. Subsequent opens reuse the index. PostgreSQL and MySQL already index the key hash. Any incompatible future encoding must use a new version. After replay expires, compatible peers can attempt [targeted repair](#scoped-targeted-repair) before replacement.
+A supported row can still have a null digest if its numbers exceed the [portable fingerprint range](ingestion.md#supported-numeric-ranges). A missing or malformed digest makes the candidate root unavailable. A replacement snapshot repopulates supported local leaves. Server leaves populate on subsequent writes. After replay expires, compatible peers can attempt [targeted repair](#scoped-targeted-repair) before replacement.
 
 ## Scoped targeted repair
 
@@ -192,7 +192,7 @@ flowchart TD
 
 ### How the exchange works
 
-1. The Python workspace negotiates py-v1 on POST `/v1/sync`. Legacy clients receive ordinary frames. A signing key derived per channel, schema and negotiated format authenticates a cursor bound to the generation, tenant, reader, policy and grants. Changing formats can require a one-time bootstrap. Signing keys stay on the server.
+1. The Python workspace negotiates py-v1 on POST `/v1/sync`. Clients that omit repair negotiation receive ordinary frames. A signing key derived per channel, schema and negotiated format authenticates a cursor bound to the generation, tenant, reader, policy and grants. Changing formats can require a one-time bootstrap. Signing keys stay on the server.
 2. The server pins a compatible in-memory index, restores a durable checkpoint or builds from a frozen scoped snapshot. It sends up to 256 nonempty first-byte branch hashes in a repair offer over SSE. It checks authorization again before each delivery. Neither the offer nor its hashes advance progress.
 3. Each indexed replica hashes SQLite payloads in differing or dirty prefixes and checks cached leaves. A cold comparison can read the whole scope. Python additionally hashes sorted JSON values with the v1 digest to preserve integer 1 versus float 1.0. The internal verify variants can compare at the same sequence. Normal healthy reconnects skip this scan.
 4. A short POST to the same URL returns differing prefixes and local key hashes within them. The server matches a single-use nonce, host-verified principal, request ID and channel. It selects upserts exclusively from the frozen authorized rows. Missing server keys become removals. The original stream carries the patch and signed receipt.
@@ -208,7 +208,7 @@ Sparse repair saves transferred row bodies and SQLite writes. Cold replicas and 
 
 ### Recovery transfer budget
 
-The [stream](../src/projection_kit/recovery/stream.py) keeps live updates and replay first. For a frozen replacement it compares serialized UTF-8 JSON sizes. A warm index tracks the sum of row bytes as a conservative lower bound, avoiding a scan to size the replacement. If the offer alone reaches the size of all snapshot frames, it skips the exchange. After the [optional refinement](#optional-subdivision-for-large-proofs) it sends a patch only when all offers, replies and the patch fit strictly below the snapshot size and the existing work limits hold. The client API stays unchanged.
+The [stream](../src/projection_kit/recovery/stream.py) keeps live updates and replay first. For a frozen replacement it compares serialized UTF-8 JSON sizes. A warm index tracks the sum of row bytes as a conservative lower bound, avoiding a scan to size the replacement. If the offer alone reaches the size of all snapshot frames, it skips the exchange. After the [optional refinement](#optional-subdivision-for-large-proofs) it sends a patch only when all offers, replies and the patch fit strictly below the snapshot size and the existing work limits hold.
 
 This comparison excludes HTTP, SSE framing, response acknowledgments, compression and transit time. When a reply reveals dense changes, the snapshot still incurs the already exchanged offer and answer. The budget cannot guarantee lower latency or fewer total wire bytes for every attempt.
 
@@ -218,7 +218,7 @@ The [SQLite replica](../src/projection_kit/replica/sqlite.py) stores the first b
 
 On reconnect after replay expiry, a warm owner offers the authorized root and prefix hashes. The [local comparison](../src/projection_kit/replica/index.py) reads only dirty or differing prefixes. After [maintenance](#recovery-maintenance), above 4,096 remaining candidate rows it declines after one overflow probe. On patch delivery the replica starts a write transaction, checks the previous receipt, applies the changed keys and reads dirty prefixes again. A root mismatch rolls back all edits. Success commits changed summaries, cleared dirty markers and the new receipt together. A concurrent deletion after comparison is covered by a regression test.
 
-For B rows across P selected prefixes the indexed SQL reads cost O(P log N + B). Local rehashing also processes the selected payloads and sorts their paths. Uniform hashing places about N/256 rows in a prefix. Clean summaries assume intact SQLite pages and enabled triggers. Older databases with missing prefixes use full comparison until those rows are replaced. After restart the server first attempts [durable repair](#durable-server-repair) with the Python digest format.
+For B rows across P selected prefixes the indexed SQL reads cost O(P log N + B). Local rehashing also processes the selected payloads and sorts their paths. Uniform hashing places about N/256 rows in a prefix. Clean summaries assume intact SQLite pages and enabled triggers. If a row lacks a usable prefix, the replica can fall back to full comparison. After restart the server first attempts [durable repair](#durable-server-repair) with the Python digest format.
 
 ### Durable server repair
 
@@ -231,7 +231,7 @@ For B rows across P selected prefixes the indexed SQL reads cost O(P log N + B).
 
 A refresh and a subsequent selection each allow 4,096 source rows plus an overflow probe. Hidden rows count toward the budget. A missing or invalid checkpoint, incompatible schema, excessive churn, unavailable before-images or an interrupted build can require a full comparison or snapshot. Checksums detect accidental damage to metadata. They do not authenticate readers or replace storage integrity checks.
 
-**Upgrade.** Run the existing SQLAlchemy schema installer before starting upgraded PostgreSQL or MySQL writers. It adds a nullable state column and a scoped checkpoint table. Range reads use the existing composite key on partition and SHA-256 identity. SQLite adds the state column, checkpoint table and indexed key prefix automatically. Its one-time migration backfills existing live keys. Subsequent opens reuse the index. Keep the journal and signing key across restarts. Existing replicas without a checkpoint may require one initial rebuild.
+Keep the journal and signing key across restarts. PostgreSQL and MySQL range reads use the composite key on partition and SHA-256 identity. SQLite uses indexed key prefixes. An existing replica without a checkpoint may require one complete rebuild.
 
 ## Snapshot integrity
 

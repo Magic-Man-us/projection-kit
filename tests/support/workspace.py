@@ -5,10 +5,10 @@ from pathlib import Path
 import httpx
 
 from projection_kit import Scope
-from projection_kit.documents import WriteRequest
-from projection_kit.models import Contract
-from projection_kit.workspace import ProjectionClient
-from projection_kit.write_api import Writer
+from projection_kit.contracts.models import Contract
+from projection_kit.documents.models import WriteRequest
+from projection_kit.transport.write_api import Writer
+from projection_kit.workspace.client import ProjectionClient
 
 
 class Selection(Contract):

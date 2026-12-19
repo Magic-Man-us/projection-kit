@@ -11,27 +11,30 @@ import httpx
 import pytest
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, create_model
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from examples.tickets import Ticket
 from projection_kit import ProjectionError, Row, Scope
-from projection_kit.api import channel, create_multiplex_app
-from projection_kit.catalog import Catalog, FilterField
-from projection_kit.documents import DocumentRepository, WriteRequest
-from projection_kit.engine import Engine
-from projection_kit.errors import StorageError, WorkspaceUnavailable, WriterUnavailable
-from projection_kit.ingestion import ChangeFeed
-from projection_kit.journal import Journal
-from projection_kit.models import Contract, Cursor
-from projection_kit.observability import Telemetry
-from projection_kit.polling import PollSettings
-from projection_kit.query import Predicate, View
-from projection_kit.replica import Replica
-from projection_kit.timing import StreamSettings
-from projection_kit.workspace import ProjectionClient, WorkspaceIdentity
+from projection_kit.configuration.timing import StreamSettings
+from projection_kit.configuration.writer import PollSettings
+from projection_kit.contracts.catalog import Catalog, FilterField
+from projection_kit.contracts.errors import StorageError, WorkspaceUnavailable, WriterUnavailable
+from projection_kit.contracts.models import Contract, Cursor
+from projection_kit.documents.models import WriteRequest
+from projection_kit.documents.repository import DocumentRepository
+from projection_kit.ingestion.feed import ChangeFeed
+from projection_kit.observability.signals import Telemetry
+from projection_kit.publication.engine import Engine
+from projection_kit.query.models import Predicate, View
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
+from projection_kit.transport.api import create_multiplex_app
+from projection_kit.transport.channels import channel
+from projection_kit.transport.write_api import Writer, add_ingestion
+from projection_kit.workspace.client import ProjectionClient
+from projection_kit.workspace.subscriptions import WorkspaceIdentity
 from projection_kit.workspace.worker import BulkReads
-from projection_kit.write_api import Writer, add_ingestion
 from tests.support.host import identify
 from tests.support.loopback import serve
 from tests.support.workspace import Selection, Source, authorize, grant, session
@@ -733,18 +736,39 @@ def test_registration_validates_catalog() -> None:
     ("model", "stem"),
     [
         (Ticket, "77b280068bf1a9134d67f557d2fc2676c730f796926ad2393083605753cdafe9"),
-        (Cursor, "1de819f7f5fc38b72182af762def27e3b1a0319e9bb7c10846a5defbae928194"),
-        (PollSettings, "cb316760503628bb3f9e3f08ec787aebfd0b3a3a6ef2fd9c1a97b69826041427"),
-        (View, "bfb3d428539938d47a1f9867d82f32d79ae2759532209940c1b2fb6742af4365"),
+        (Cursor, "6c6ccc34399804e2aad43c2125181865d01c6097dff3593fc9df329e5bfcf621"),
+        (PollSettings, "a501f0936525cab9dc918a36f3fc96d278206bcb11877b303c429e4cbc45d165"),
+        (View, "cf6df5684a6ac1442df46f8bd5747cd02466fbd69a34b2ef3f7ec0aeec15dac3"),
     ],
 )
-def test_existing_replica_filename_survives_package_reorganization(
+def test_replica_filenames_use_defining_model_modules(
     tmp_path: Path, model: type[BaseModel], stem: str
 ) -> None:
-    # Recorded from the application and built-in models on main at 1e75137.
+    # Each key includes the defining module and qualified name, including kit models.
     client = session("https://example.test", tmp_path)
     repo = client.subscribe("tickets", model, Selection(team="ci"))
     assert Path(repo._channel.path) == tmp_path / f"{stem}.sqlite3"
+
+
+def test_replica_identity_distinguishes_modules_and_qualified_names(tmp_path: Path) -> None:
+    def path(model: type[BaseModel]) -> str:
+        client = session("https://example.test", tmp_path)
+        return client.subscribe("tickets", model, Selection(team="ci"))._channel.path
+
+    first = create_model("Issue", __module__="app.tickets")
+    second = create_model("Issue", __module__="app.incidents")
+    assert path(first) == path(first)
+    assert path(first) != path(second)
+
+    class External:
+        class Issue(BaseModel):
+            pass
+
+    class Internal:
+        class Issue(BaseModel):
+            pass
+
+    assert path(External.Issue) != path(Internal.Issue)
 
 
 def test_subscription_identity_across_restarts() -> None:
@@ -758,7 +782,7 @@ from typing import Annotated
 from pydantic import Field, RootModel
 from tests.support.workspace import session
 from examples.tickets import Ticket
-from projection_kit.models import Contract
+from projection_kit.contracts.models import Contract
 @dataclass
 class Options:
     tags: Annotated[frozenset[str], Field(alias="wireTags")]
@@ -871,7 +895,7 @@ def test_bulk_read_budget_is_held_until_worker_finishes(tmp_path: Path) -> None:
     """Cancelling a client wait cannot release a running SQLite read's slot."""
     from threading import Event
 
-    from projection_kit.query import read
+    from projection_kit.query.sqlite import read
 
     async def check() -> None:
         slots = BulkReads(1)

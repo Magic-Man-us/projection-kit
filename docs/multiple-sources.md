@@ -32,10 +32,12 @@ flowchart TD
 5. Check `registry.failures` in readiness logic. Retries for transient upstream failures use the existing capped backoff. A terminal failure stops only that worker. Mark its data stale, repair the underlying cause and reacquire a lost writer before restarting. Do not expose raw exceptions to clients. Exiting the context cancels and awaits every worker.
 
 ```python
+from projection_kit.configuration.writer import PollSettings
+
 registry = ProjectionRegistry()
-registry.register("tickets", Poller(tickets, ticket_api, interval=1))
+registry.register("tickets", Poller(tickets, ticket_api, settings=PollSettings(interval=1)))
 registry.register("taxonomy", SnapshotPoller(products, catalog_api, interval=60))
-registry.register("incidents", Poller(incidents, incident_api, interval=5))
+registry.register("incidents", Poller(incidents, incident_api, settings=PollSettings(interval=5)))
 
 async with registry.running():
     await serve()
@@ -49,7 +51,7 @@ This example assumes an SDK whose `find` method accepts a `Search` model and ret
 
 ```python
 from projection_kit import Observation, Page, Row
-from projection_kit.polling import RequestSource
+from projection_kit.ingestion.polling import RequestSource
 # Item, Results, Search and client come from your application.
 
 
@@ -109,7 +111,8 @@ Each replica commits its cursor with its rows. Independent upstream APIs have no
 Choose `create_multiplex_app` for `ProjectionClient`, even with a single named dataset. The existing `create_app` still accepts the flat single-source request. Both factories serve `POST /v1/sync`. Register the engines you already use for polling. Each channel pairs a Pydantic query with a server-side authorization function.
 
 ```python
-from projection_kit.api import channel, create_multiplex_app
+from projection_kit.transport.api import create_multiplex_app
+from projection_kit.transport.channels import channel
 
 app = create_multiplex_app(
     [
@@ -143,7 +146,7 @@ Use the [managed Python client](workspace.md#subscribe-from-a-workspace) for aut
 
 ```python
 # Supply the same request_id on the request and every received event.
-from projection_kit.client import ReplicaGroup, destination
+from projection_kit.replica.group import ReplicaGroup, destination
 
 group = ReplicaGroup(
     destination("tickets", Team(team="payments"), ticket_replica),

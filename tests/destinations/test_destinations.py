@@ -6,9 +6,9 @@ import pytest
 from pydantic import BaseModel
 
 from projection_kit import Scope, open_projection
-from projection_kit.adapters import ModelAdapter
-from projection_kit.destinations import deliver
-from projection_kit.models import Cursor, Frame
+from projection_kit.contracts.adapters import ModelAdapter
+from projection_kit.contracts.models import Cursor, Frame
+from projection_kit.destinations.delivery import deliver
 
 pytestmark = pytest.mark.integration
 
@@ -71,7 +71,7 @@ def test_truncated_snapshot_cannot_advance_progress() -> None:
     from unittest.mock import patch
 
     from projection_kit import Settings, SQLite
-    from projection_kit.errors import ReplayError
+    from projection_kit.contracts.errors import ReplayError
 
     async def run() -> None:
         async with open_projection(Item, Settings(backend=SQLite(), chunk_size=1)) as writer:
@@ -98,7 +98,7 @@ def test_truncated_snapshot_cannot_advance_progress() -> None:
 def test_live_reconnect_reloads_after_lost_ack() -> None:
     from functools import partial
 
-    from projection_kit.polling import run_polling
+    from projection_kit.ingestion.scheduling import run_polling
 
     class Reconnecting(Consumer):
         @asynccontextmanager
@@ -139,7 +139,7 @@ def test_live_reconnect_reloads_after_lost_ack() -> None:
 
 
 def test_same_generation_cannot_replace_newer_state() -> None:
-    from projection_kit.errors import ReplayError
+    from projection_kit.contracts.errors import ReplayError
 
     async def run() -> None:
         async with open_projection(Item) as writer:

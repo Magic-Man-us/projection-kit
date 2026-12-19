@@ -20,12 +20,14 @@ from pydantic import BaseModel
 from examples.load_metrics import Latency, LoadMetrics
 from examples.tickets import Ticket, edit
 from projection_kit import Projection, Scope
-from projection_kit.api import create_app
-from projection_kit.engine import Engine
-from projection_kit.journal import Journal
-from projection_kit.replica import Replica
-from projection_kit.sql import database, install, writer
-from projection_kit.wire import ResponseEnvelope
+from projection_kit.configuration.timing import StreamSettings
+from projection_kit.contracts.wire import ResponseEnvelope
+from projection_kit.publication.engine import Engine
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
+from projection_kit.storage.server import database, install
+from projection_kit.storage.sql import writer
+from projection_kit.transport.api import create_app
 
 
 class Query(BaseModel):
@@ -92,7 +94,7 @@ async def measure(
         auth,
         identify=identify,
         signing_key=os.urandom(32),
-        heartbeat=5,
+        timing=StreamSettings(heartbeat=5),
         signals=metrics,
         share_payloads=share_payloads,
     )

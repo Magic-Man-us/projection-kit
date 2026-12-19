@@ -14,8 +14,8 @@ import pytest
 import projection_kit
 from examples.tickets import Ticket, edit
 from projection_kit import Observation, Page, Scope
-from projection_kit.engine import Engine
-from projection_kit.errors import (
+from projection_kit.configuration.writer import PollSettings
+from projection_kit.contracts.errors import (
     PaginationError,
     ReplayError,
     RevisionConflict,
@@ -23,10 +23,11 @@ from projection_kit.errors import (
     TransientSourceError,
     WriterUnavailable,
 )
-from projection_kit.journal import Journal
-from projection_kit.models import Frame
-from projection_kit.polling import Poller
-from projection_kit.replica import Replica
+from projection_kit.contracts.models import Frame
+from projection_kit.ingestion.polling import Poller
+from projection_kit.publication.engine import Engine
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
 from projection_kit.synchronization.history import _checksum
 
 
@@ -134,17 +135,14 @@ class ProjectionTests(unittest.TestCase):
             self.j.db.execute("UPDATE history SET payload=CAST(x'80' AS TEXT) WHERE seq=2")
         self.assertEqual(cold.sync(self.s, base.through), cold.sync(self.s))
 
-    def test_legacy_history_requires_snapshot_until_pruned(self) -> None:
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "old.db"
-            with Journal(Ticket, path) as old:
-                old.apply([edit("a", 1, "old")])
-                with old.db:
-                    old.db.execute("ALTER TABLE history DROP COLUMN checksum_v1")
-            with Journal(Ticket, path, retention=1) as upgraded:
-                self.assertIsNone(upgraded.read(0, 1))
-                changes = upgraded.apply([edit("a", 2, "new")])
-                self.assertEqual(upgraded.read(1, 2), changes)
+    def test_unverified_history_requires_snapshot_until_pruned(self) -> None:
+        with Journal(Ticket, retention=1) as journal:
+            journal.apply([edit("a", 1, "old")])
+            with journal.db:
+                journal.db.execute("UPDATE history SET checksum_v1 = NULL")
+            self.assertIsNone(journal.read(0, 1))
+            changes = journal.apply([edit("a", 2, "new")])
+            self.assertEqual(journal.read(1, 2), changes)
 
     def test_damaged_history_replaces_the_entire_interval(self) -> None:
         self.e.apply([edit("a", 1, "open")])
@@ -418,7 +416,7 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         src = AsyncMock()
         page = Page[Ticket](observations=(edit("a", 1, "open"),), next_token="two")
         src.fetch.side_effect = [page, TimeoutError(), page, Page[Ticket](observations=())]
-        poller = Poller(self.e, src, interval=0.001)
+        poller = Poller(self.e, src, settings=PollSettings(interval=0.001))
         with self.assertRaises(TimeoutError):
             await poller.scan()
         self.assertEqual(self.j.watermark, 0)
@@ -449,14 +447,14 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         src = AsyncMock()
         src.fetch.return_value = Page[Ticket](observations=(edit("a", 1, "open"),), next_token=" ")
         with self.assertRaises(PaginationError):
-            await Poller(self.e, src, interval=0.001).scan()
+            await Poller(self.e, src, settings=PollSettings(interval=0.001)).scan()
         self.assertEqual(src.fetch.await_count, 1)
 
     async def test_cycle_stops_before_checkpoint(self) -> None:
         src = AsyncMock()
         src.fetch.return_value = Page[Ticket](observations=(), next_token="same")
         with self.assertRaises(PaginationError):
-            await Poller(self.e, src, interval=0.001).scan()
+            await Poller(self.e, src, settings=PollSettings(interval=0.001)).scan()
         self.assertEqual(self.j.watermark, 0)
 
     async def test_retry_logs_only_safe_context_and_cancellation_propagates(self) -> None:
@@ -483,7 +481,9 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
     async def test_checkpoint_throttles_idle_writes_without_widening_windows(self) -> None:
         src = AsyncMock()
         src.fetch.return_value = Page[Ticket](observations=())
-        poller = Poller(self.e, src, interval=0.001, overlap_ms=0, checkpoint_ms=60_000)
+        poller = Poller(
+            self.e, src, settings=PollSettings(interval=0.001, overlap_ms=0, checkpoint_ms=60_000)
+        )
         # Process-wide clock patches also affect timestamped asyncio diagnostics.
         with patch("projection_kit.ingestion.polling.time", wraps=time) as timer:
             timer.time_ns.side_effect = [v * 1_000_000 for v in (1000, 2000, 3000, 61000)]

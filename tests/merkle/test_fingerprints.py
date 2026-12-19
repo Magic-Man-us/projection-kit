@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel, Field, field_serializer
 
+from projection_kit import Row
 from projection_kit.merkle.fingerprint import fingerprint
-from projection_kit.models import Row
 
 pytestmark = pytest.mark.unit
 VECTORS = Path(__file__).with_name("records.json")

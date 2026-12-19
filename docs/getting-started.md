@@ -6,7 +6,7 @@ Run a ticket service and a workspace on your machine. You’ll see one update ar
 
 ## Install outside the repository
 
-Use Python 3.12+ and [uv](https://docs.astral.sh/uv/getting-started/installation/).
+Use Python 3.12+, Pydantic 2.12+ within 2.x and [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
 For a released version, install with `uv add "projection-kit[client,http]"` or `python -m pip install "projection-kit[client,http]"`. The [GitHub releases](https://github.com/Magic-Man-us/projection-kit/releases) also include wheels and checksums.
 
@@ -16,7 +16,7 @@ Run these commands in that directory. Substitute your wheel’s filename if it d
 
 ```sh
 uv venv --python 3.12
-uv pip install "./projection_kit-0.5.2-py3-none-any.whl[client,http]"
+uv pip install "./projection_kit-0.6.0-py3-none-any.whl[client,http]"
 uv run python demo.py
 ```
 
@@ -78,7 +78,7 @@ Follow [the workspace example](workspace.md#subscribe-from-a-workspace) or adapt
 Add this function below `Ticket` in `demo.py`. Pass the repository to it from inside the workspace context.
 
 ```python
-from projection_kit.workspace import LocalRepository
+from projection_kit.workspace.client import LocalRepository
 
 
 async def ticket_status(repo: LocalRepository[Ticket], key: str) -> str | None:

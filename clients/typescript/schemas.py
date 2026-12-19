@@ -4,9 +4,9 @@ import json
 
 from examples.demo import Selection, Ticket
 from examples.emissions import Change
-from projection_kit.documents import WriteReceipt, WriteRequest
-from projection_kit.emissions import Emission
-from projection_kit.wire import ErrorEnvelope, RequestEnvelope, ResponseEnvelope
+from projection_kit.contracts.wire import ErrorEnvelope, RequestEnvelope, ResponseEnvelope
+from projection_kit.documents.models import WriteReceipt, WriteRequest
+from projection_kit.emissions.events import Emission
 
 print(
     json.dumps(

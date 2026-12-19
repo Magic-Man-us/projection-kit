@@ -9,10 +9,11 @@ import pytest
 from pydantic import BaseModel
 
 from projection_kit import Row
-from projection_kit.catalog import Catalog, LocalIndex
-from projection_kit.models import Cursor, Frame
-from projection_kit.query import Predicate, View, configure_indexes, read
-from projection_kit.replica import Replica
+from projection_kit.contracts.catalog import Catalog, LocalIndex
+from projection_kit.contracts.models import Cursor, Frame
+from projection_kit.query.models import Predicate, View
+from projection_kit.query.sqlite import configure_indexes, read
+from projection_kit.replica.sqlite import Replica
 
 
 class _Ticket(BaseModel):

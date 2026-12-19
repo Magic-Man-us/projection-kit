@@ -13,8 +13,8 @@ from pydantic import BaseModel, Field
 from ..contracts.errors import StorageError, WriterUnavailable
 from ..contracts.models import Contract, Row, Scope
 from ..merkle.tree import key_prefix
-from ..observability import telemetry
 from ..observability.logs import record
+from ..observability.signals import telemetry
 from ..synchronization.visibility import visibility_key
 from .index import Index
 from .limits import (

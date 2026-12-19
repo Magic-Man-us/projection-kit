@@ -19,10 +19,17 @@ from ..merkle.tree import key_prefix
 from ..observability.signals import Operation, duration, telemetry
 from ..recovery.limits import AUDIT_SECONDS
 from ..recovery.protocol import Answer, Offer, Patch, Tree, decline, repair_digest
-from ..storage.sqlite import SQLiteStore, database_operation, install_leaf
+from ..storage.sqlite import SQLiteStore, database_operation
 from . import index as replica_index
 
 __all__ = ["Replica"]
+
+_TABLES = {
+    "items": {"key": "TEXT PRIMARY KEY", "payload": "TEXT", "leaf_v1": "BLOB", "prefix": "TEXT"},
+    "progress": {"id": "INTEGER PRIMARY KEY CHECK(id=1)", "token": "TEXT"},
+    "repair_branches": {"prefix": "TEXT PRIMARY KEY", "digest": "TEXT NOT NULL"},
+    "repair_dirty": {"prefix": "TEXT PRIMARY KEY"},
+}
 
 _progress = TypeAdapter(Cursor | Resume)
 
@@ -37,24 +44,20 @@ class Replica[T: BaseModel](SQLiteStore):
 
     Raises:
         TypeError: The row model is not a concrete Pydantic class.
-        StorageError: SQLite could not open or initialize the replica.
+        StorageError: SQLite could not open the replica or its schema is unsupported.
     """
 
     @database_operation("open replica")
     def __init__(self, model: type[T], path: str | PathLike[str] = ":memory:"):
         self._contracts = Contracts(model)
-        self.db = sqlite3.connect(path)
-        self.db.executescript("""
-            CREATE TEMP TABLE staged (
+        with self._initialize(path, _TABLES):
+            self.db.execute("""CREATE TEMP TABLE staged (
                 key TEXT PRIMARY KEY, payload TEXT, leaf_v1 BLOB, prefix TEXT, guard BLOB NOT NULL
-            );
-            CREATE TEMP TABLE transfer (snapshot TEXT, next_index INTEGER, token TEXT, expected INTEGER);
-            CREATE TABLE IF NOT EXISTS items (key TEXT PRIMARY KEY, payload TEXT, leaf_v1 BLOB);
-            CREATE TABLE IF NOT EXISTS progress (id INTEGER PRIMARY KEY CHECK(id=1), token TEXT);
-        """)
-
-        install_leaf(self.db, "items")
-        replica_index.install(self.db)
+            )""")
+            self.db.execute("""CREATE TEMP TABLE transfer (
+                snapshot TEXT, next_index INTEGER, token TEXT, expected INTEGER
+            )""")
+            replica_index.install(self.db)
         self._next_check = 0.0
         self._checked = ""
 
@@ -258,9 +261,7 @@ class Replica[T: BaseModel](SQLiteStore):
                 key = raw_key.decode()
             except UnicodeDecodeError as exc:
                 raise ReplayError("invalid replica key encoding") from exc
-            # A full comparison may encounter unindexed legacy rows. A strict
-            # installation must always have the correct prefix.
-            if (strict or bucket is not None) and key_prefix(key) != bucket:
+            if key_prefix(key) != bucket:
                 raise ReplayError("invalid repair prefix")
             try:
                 if raw_payload is None:

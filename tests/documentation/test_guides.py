@@ -24,14 +24,15 @@ from examples import multiple_sources as demo
 from examples.demo import ticket_app, tickets
 from examples.tickets import Ticket, edit, main
 from projection_kit import Observation, Scope, Settings, open_projection
-from projection_kit.api import channel, create_app
-from projection_kit.engine import Engine
-from projection_kit.journal import Journal
-from projection_kit.polling import Poller, SnapshotPoller
-from projection_kit.registry import ProjectionRegistry
-from projection_kit.replica import Replica
-from projection_kit.windows import Phase, Progress, WindowPage
-from projection_kit.workspace import WorkspaceIdentity
+from projection_kit.ingestion.polling import Poller, SnapshotPoller
+from projection_kit.ingestion.registry import ProjectionRegistry
+from projection_kit.ingestion.windows import Phase, Progress, WindowPage
+from projection_kit.publication.engine import Engine
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
+from projection_kit.transport.api import create_app
+from projection_kit.transport.channels import channel
+from projection_kit.workspace.subscriptions import WorkspaceIdentity
 from tests.support.host import identify
 from tests.support.loopback import serve
 from tests.support.windows import NOW, Source
@@ -58,7 +59,7 @@ def test_guide_inventory() -> None:
         "multiple-sources": 4,
         "observability": 5,
         "operations": 3,
-        "reference": 3,
+        "reference": 4,
         "record-fingerprints": 1,
         "workspace": 8,
     }
@@ -381,7 +382,7 @@ def test_reference_and_observability(monkeypatch: pytest.MonkeyPatch) -> None:
             saved_progress=Progress(phase=Phase.BACKFILL, watermark=NOW),
             adapter=adapter,
         )
-        for i in range(3):
+        for i in range(4):
             example("reference", i, env)
         assert adapter.saved
         for i in range(5):
@@ -422,8 +423,8 @@ def test_workspace(
         for i in range(retention):
             example("workspace", i, env)
         assert env["ranked"].filter.field == "custom.rank"
-        from projection_kit.catalog import Catalog
-        from projection_kit.query import configure_indexes, explain
+        from projection_kit.contracts.catalog import Catalog
+        from projection_kit.query.sqlite import configure_indexes, explain
 
         with Replica(env["BuildSummary"]) as local:
             catalog = Catalog.from_model(env["BuildSummary"], include={"active", "custom.score"})
@@ -480,8 +481,8 @@ def test_set_checkpoint_survives_hash_seed_change(tmp_path: Path) -> None:
         + """
 import asyncio
 from projection_kit import Observation, Row, Scope
-from projection_kit.engine import Engine
-from projection_kit.journal import Journal
+from projection_kit.publication.engine import Engine
+from projection_kit.storage.journal import Journal
 
 async def check():
     scope = Scope(reader="test", policy_version="1", topics=frozenset({"ops"}))
@@ -543,9 +544,9 @@ def test_ticket_bridge() -> None:
     """Exercise the guide against a real mirror and a deliberately slow recipient."""
     from sqlalchemy import Boolean, Column, text
 
-    from projection_kit.destinations import deliver
-    from projection_kit.emissions import Emission
-    from projection_kit.outbox import Outbox
+    from projection_kit.destinations.delivery import deliver
+    from projection_kit.emissions.events import Emission
+    from projection_kit.emissions.outbox import Outbox
     from tests.support.reporting import reporting
 
     env: dict[str, Any] = {"__name__": __name__, "Ticket": Ticket, "BaseModel": BaseModel}
@@ -580,25 +581,18 @@ def test_ticket_bridge() -> None:
 
                 try:
                     async with sender.begin() as conn:
-                        await conn.exec_driver_sql("""
-                            CREATE TABLE ticket_outbox (
-                                id text PRIMARY KEY,
-                                delivery_id bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
-                                is_open boolean
-                            );
-                            INSERT INTO ticket_outbox (id, is_open) VALUES ('old', false), ('gone', NULL)
-                        """)
-                        await conn.exec_driver_sql(
-                            (ROOT / "examples/upgrade_ticket_outbox.sql").read_text()
-                        )
                         await outbox.install(conn)
+                        await conn.exec_driver_sql("""
+                            INSERT INTO ticket_outbox (id, changes)
+                            VALUES ('closed', '{"is_open": false}'), ('gone', NULL)
+                        """)
                     await env["ticket_destination"](sender, table, record).install()
                     assert await outbox.send_one(record)
                     assert await outbox.send_one(record)
                     assert sent == [
                         {
                             "delivery_id": 1,
-                            "record_id": "old",
+                            "record_id": "closed",
                             "schema_version": 1,
                             "projection": "tickets",
                             "event_type": "record.updated",
@@ -622,7 +616,7 @@ def test_ticket_bridge() -> None:
                     assert await outbox.send_one(fail)
                     await sender.dispose()
                     async with sender.begin() as conn:
-                        await outbox.install(conn)  # Pending versions survive upgrades.
+                        await outbox.install(conn)  # Reinstallation preserves pending deliveries.
                     assert await outbox.send_one(record)
                     assert [event["record_id"] for event in sent] == ["T1", "T2"]
                     async with sender.begin() as conn:
@@ -751,8 +745,8 @@ def test_coalesced_emissions() -> None:
     """Exercise partial changes, explicit clears, retries and removals on one real outbox."""
     from sqlalchemy import Column, Text, text
 
-    from projection_kit.emissions import Emission
-    from projection_kit.outbox import Outbox
+    from projection_kit.emissions.events import Emission
+    from projection_kit.emissions.outbox import Outbox
     from tests.support.reporting import reporting
 
     env: dict[str, Any] = {"__name__": __name__, "BaseModel": BaseModel}
@@ -846,7 +840,7 @@ def test_outbound_destination_isolation() -> None:
     from sqlalchemy import JSON, Column, MetaData, Table, Text, text
     from sqlalchemy.exc import ProgrammingError
 
-    from projection_kit.outbox import Outbox
+    from projection_kit.emissions.outbox import Outbox
     from tests.support.reporting import reporting
 
     class State(BaseModel):
@@ -861,6 +855,9 @@ def test_outbound_destination_isolation() -> None:
 
     class Private(BaseModel):
         owner: str = Field(exclude=True)
+
+    class Conditional(BaseModel):
+        owner: str = Field(exclude_if=lambda owner: owner == "private")
 
     async def run() -> None:
         async with reporting(Column("unused", Text)) as (db, fixture):
@@ -878,6 +875,8 @@ def test_outbound_destination_isolation() -> None:
                 Outbox(db, table, Swapped, destination="swapped")
             with pytest.raises(ValueError, match="excluded"):
                 Outbox(db, table, Private, destination="private")
+            with pytest.raises(ValueError, match="excluded"):
+                Outbox(db, table, Conditional, destination="conditional")
             async with db.begin() as conn:
                 await conn.run_sync(table.create)
                 await state.install(conn)
@@ -956,8 +955,8 @@ def test_outbound_json_number_types() -> None:
     from sqlalchemy import Column
     from sqlalchemy.dialects.postgresql import JSONB
 
-    from projection_kit.emissions import Emission
-    from projection_kit.outbox import Outbox
+    from projection_kit.emissions.events import Emission
+    from projection_kit.emissions.outbox import Outbox
     from tests.support.reporting import reporting
 
     class Scores(BaseModel):

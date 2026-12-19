@@ -12,10 +12,10 @@ from pydantic import BaseModel
 
 from examples.tickets import Ticket, edit
 from projection_kit import Observation, Row, Scope
-from projection_kit.engine import Engine
-from projection_kit.journal import Journal
-from projection_kit.models import Cursor, Frame
-from projection_kit.replica import Replica
+from projection_kit.contracts.models import Cursor, Frame
+from projection_kit.publication.engine import Engine
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
 
 pytestmark = pytest.mark.integration
 _SCOPE = Scope(reader="a", tenant_id="demo", topics=frozenset({"payments"}), policy_version="1")

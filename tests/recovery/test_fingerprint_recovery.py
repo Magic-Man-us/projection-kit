@@ -8,15 +8,15 @@ import pytest
 from pydantic import BaseModel
 
 from examples.tickets import Ticket, edit
-from projection_kit import Scope
-from projection_kit.engine import Engine
-from projection_kit.errors import ReplayError
-from projection_kit.journal import Journal
+from projection_kit import Row, Scope
+from projection_kit.contracts.errors import ReplayError
+from projection_kit.contracts.models import Chunk, Cursor, Frame, Resume
 from projection_kit.merkle.fingerprint import fingerprint
 from projection_kit.merkle.tree import key_prefix
-from projection_kit.models import Chunk, Cursor, Frame, Resume, Row
+from projection_kit.publication.engine import Engine
 from projection_kit.recovery import protocol
-from projection_kit.replica import Replica
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
 from tests.support.merkle_reference import MerkleIndex, stored_root
 
 
@@ -233,7 +233,7 @@ def test_revisions_and_restart_do_not_change_the_record_digest(tmp_path: Path) -
 
 @pytest.mark.integration
 def test_atomic_leaf_and_checkpoint(tmp_path: Path) -> None:
-    from projection_kit.errors import StorageError
+    from projection_kit.contracts.errors import StorageError
 
     server, local = str(tmp_path / "journal.db"), str(tmp_path / "local.db")
     scope = Scope(reader="reader", policy_version="1", topics=frozenset({"payments"}))
@@ -282,17 +282,17 @@ def test_atomic_leaf_and_checkpoint(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
-def test_old_files_invalidate_missing_leaves_without_losing_data(tmp_path: Path) -> None:
-    import sqlite3
-
-    path = str(tmp_path / "old.db")
+def test_missing_leaves_invalidate_root_without_losing_data(tmp_path: Path) -> None:
+    path = tmp_path / "replica.db"
     row = edit("T1", 1, "open").row
     assert row
-    with closing(sqlite3.connect(path)) as db, db:
-        db.execute("CREATE TABLE items(key TEXT PRIMARY KEY,payload TEXT)")
-        db.execute("INSERT INTO items VALUES('T1',?)", (row.model_dump_json(),))
-    with closing(Replica(Ticket, path)) as r:
-        assert r.get("T1") == row
+    cursor = Cursor(binding="scope", seq=1)
+    with Replica(Ticket, path) as replica:
+        replica.apply(Frame[Ticket](start=None, through=cursor, upserts=(row,)))
+        with replica.db:
+            replica.db.execute("UPDATE items SET leaf_v1=NULL")
+    with Replica(Ticket, path) as r:
+        assert r.get("T1") == row and r.cursor == cursor
         assert stored_root(r.db.execute("SELECT key,leaf_v1 FROM items")) is None
         assert stored_root([("T1", b"bad")]) is None
 

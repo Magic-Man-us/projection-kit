@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from inspect import signature
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
@@ -11,18 +12,21 @@ from pydantic import BaseModel, ValidationError
 
 from examples.tickets import Fixture, Ticket
 from projection_kit import Page, Server, Settings, SQLite, open_projection
-from projection_kit.engine import Engine
-from projection_kit.environment import EnvironmentSettings
-from projection_kit.journal import Journal
-from projection_kit.polling import Poller, PollSettings, run_polling
-from projection_kit.timing import StreamSettings
+from projection_kit.configuration.environment import EnvironmentSettings
+from projection_kit.configuration.timing import StreamSettings
+from projection_kit.configuration.writer import PollSettings
+from projection_kit.ingestion.polling import Poller
+from projection_kit.ingestion.scheduling import run_polling
+from projection_kit.ingestion.windows import WindowPoller
+from projection_kit.publication.engine import Engine
+from projection_kit.storage.journal import Journal
 
 pytestmark = pytest.mark.unit
 
 
 def test_sqlite_default_stays_local_to_the_path() -> None:
-    from projection_kit.documents import WriteRequest
-    from projection_kit.wire import MultiRequest, RequestEnvelope
+    from projection_kit.contracts.wire import MultiRequest, RequestEnvelope
+    from projection_kit.documents.models import WriteRequest
 
     assert SQLite().path == ":memory:"
     with pytest.raises(ValidationError):
@@ -151,13 +155,20 @@ def test_direct_writer_limits_match_settings(tmp_path: Path, invalid: object) ->
 
 
 @pytest.mark.parametrize("invalid", [True, 1.5, float("nan")])
-def test_direct_poller_rejects_noninteger_windows(invalid: object) -> None:
-    with Journal(Ticket) as journal:
-        engine = Engine(journal)
-        with pytest.raises(ValueError):
-            Poller(engine, Fixture(), overlap_ms=cast(int, invalid))
-        with pytest.raises(ValueError):
-            Poller(engine, Fixture(), checkpoint_ms=cast(int, invalid))
+@pytest.mark.parametrize("field", ["overlap_ms", "checkpoint_ms", "reconcile_seconds"])
+def test_poll_settings_reject_noninteger_windows(field: str, invalid: object) -> None:
+    with pytest.raises(ValidationError, match=field):
+        PollSettings.model_validate({field: invalid})
+
+
+def test_pollers_take_one_validated_policy() -> None:
+    assert tuple(signature(Poller).parameters) == ("engine", "source", "settings")
+    assert tuple(signature(WindowPoller).parameters) == ("source", "progress", "settings")
+    defaults = Settings(backend=SQLite()).polling
+    for poller in (Poller, WindowPoller):
+        assert signature(poller).parameters["settings"].default == defaults
+    with pytest.raises(ValidationError, match="interval"):
+        PollSettings(interval=True)
 
 
 def test_direct_sql_limits_before_connection() -> None:
@@ -165,7 +176,7 @@ def test_direct_sql_limits_before_connection() -> None:
 
     from sqlalchemy.ext.asyncio import AsyncEngine
 
-    from projection_kit.sql import writer
+    from projection_kit.storage.sql import writer
 
     async def check() -> None:
         db = Mock(spec=AsyncEngine)
@@ -188,7 +199,7 @@ def test_boolean_retry_does_not_hide_source_error() -> None:
     assert isinstance(failure.value.__cause__, TimeoutError)
 
 
-def test_reuse_polling_settings_without_ambiguous_overrides() -> None:
+def test_direct_poller_reuses_managed_writer_settings() -> None:
     settings = Settings(
         backend=SQLite(), polling=PollSettings(interval=0.25, overlap_ms=0, checkpoint_ms=9)
     )
@@ -196,8 +207,8 @@ def test_reuse_polling_settings_without_ambiguous_overrides() -> None:
         engine = Engine(journal)
         job = Poller(engine, Fixture(), settings=settings.polling)
         assert (job.interval, job.overlap_ms, job.checkpoint_ms) == (0.25, 0, 9)
-        with pytest.raises(ValueError, match="individual polling options"):
-            Poller(engine, Fixture(), settings=settings.polling, checkpoint_ms=0)
+        with pytest.raises(ValueError, match="requires WindowPoller"):
+            Poller(engine, Fixture(), settings=PollSettings(reconcile_seconds=60))
 
 
 def test_invalid_model_never_acquires_or_waits_for_storage(tmp_path: Path) -> None:
@@ -266,7 +277,7 @@ def test_managed_retry_uses_host_policy_after_startup() -> None:
 
 
 def test_plan_combines_sources_and_rejects_mistakes(tmp_path: Path) -> None:
-    from projection_kit.environment import ProjectionPlan
+    from projection_kit.configuration.environment import ProjectionPlan
 
     path = tmp_path / "projections.yaml"
     path.write_text("""
@@ -354,13 +365,11 @@ def test_scan_schedule_skips_continuations_and_retries(monkeypatch: pytest.Monke
 def test_plan_workspace_registration(tmp_path: Path, from_environment: bool) -> None:
     import httpx
 
-    from projection_kit.environment import DatasetSettings, ProjectionPlan
-    from projection_kit.plans import DatasetPlan
-    from projection_kit.plans import DatasetSettings as CoreDatasetSettings
-    from projection_kit.workspace import ProjectionClient
+    from projection_kit.configuration.environment import ProjectionPlan
+    from projection_kit.configuration.plans import DatasetPlan, DatasetSettings
+    from projection_kit.workspace.client import ProjectionClient
     from tests.support.workspace import Selection
 
-    assert CoreDatasetSettings is DatasetSettings
     plan_type = ProjectionPlan if from_environment else DatasetPlan
     plan = plan_type(
         projections={
@@ -390,7 +399,8 @@ def test_plan_workspace_registration(tmp_path: Path, from_environment: bool) -> 
 
 
 def test_plan_limits_sql_snapshots_per_writer(tmp_path: Path) -> None:
-    from projection_kit.environment import DatasetSettings, ProjectionPlan
+    from projection_kit.configuration.environment import ProjectionPlan
+    from projection_kit.configuration.plans import DatasetSettings
 
     path = tmp_path / "projections.yaml"
     path.write_text("projections:\n  tickets: {snapshot_limit: 2}\n  users: {}\n")
@@ -421,8 +431,9 @@ def test_planned_index_can_use_a_host_narrowed_field(tmp_path: Path) -> None:
     import httpx
     from pydantic import BaseModel
 
-    from projection_kit.environment import DatasetSettings, ProjectionPlan
-    from projection_kit.workspace import ProjectionClient
+    from projection_kit.configuration.environment import ProjectionPlan
+    from projection_kit.configuration.plans import DatasetSettings
+    from projection_kit.workspace.client import ProjectionClient
     from tests.support.workspace import Selection
 
     class Item(BaseModel):

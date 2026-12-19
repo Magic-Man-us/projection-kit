@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 
-from projection_kit.windows import Progress, WindowPage
+from projection_kit.ingestion.windows import Progress, WindowPage
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 

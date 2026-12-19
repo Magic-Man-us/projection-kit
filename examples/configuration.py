@@ -10,9 +10,9 @@ from pydantic_settings import BaseSettings, InitSettingsSource, PydanticBaseSett
 
 from examples.tickets import Ticket, edit
 from projection_kit import Settings, open_projection
-from projection_kit.environment import EnvironmentSettings
-from projection_kit.observability import Telemetry
-from projection_kit.timing import StreamSettings
+from projection_kit.configuration.environment import EnvironmentSettings
+from projection_kit.configuration.timing import StreamSettings
+from projection_kit.observability.signals import Telemetry
 
 
 class ServiceSettings(EnvironmentSettings):

@@ -10,10 +10,10 @@ import pytest
 
 from examples.tickets import Ticket, edit
 from projection_kit import Observation, Row, Scope
-from projection_kit.engine import Engine
-from projection_kit.journal import Journal
+from projection_kit.contracts.models import Chunk
 from projection_kit.merkle.fingerprint import fingerprint
-from projection_kit.models import Chunk
+from projection_kit.publication.engine import Engine
+from projection_kit.storage.journal import Journal
 from tests.support.merkle_reference import MerkleIndex
 
 pytestmark = pytest.mark.unit

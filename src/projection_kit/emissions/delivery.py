@@ -30,6 +30,8 @@ else:
     # Keep the base installation independent of the optional SQL driver.
     AsyncEngine = Table = object
 
+__all__ = ["EmissionDestination", "EmissionStatus", "PostgreSQLDelivery"]
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class PostgreSQLDelivery:

@@ -56,11 +56,11 @@ Declare the supported names of each consumer module in `__all__`. Test them on t
 Use the [component map](docs/reference.md#where-responsibilities-live) to find the source directory and matching tests. Trace an ordinary edit and a reconnect before changing a boundary.
 
 - Give each behavior one implementation. Extend the existing owner when a change shares its data, dependencies and lifecycle. Split a module when a separate invariant, resource lifetime or optional dependency needs its own tests. Avoid line-count splits, generic `utils`, `helpers` or `common` modules, and folders for individual classes.
-- The root publishes ten names. Existing root modules preserve the [frozen import surface](docs/reference.md#frozen-import-surface) with static, typed re-exports. Keep executable behavior, adapters and resources under their owners. Use regular imports without runtime alias registration or wildcard forwarding.
+- The root publishes ten names. Give every other public name one [documented import](docs/reference.md#public-imports) at its definition. Keep subpackage initializers to a docstring. Remove superseded paths in the same change as their callers. Do not add forwarding modules, re-export lists in subpackages, dynamic aliases or compatibility options.
 - Inside the package, import directly from the owning module. Keep underscore-prefixed imports within their owner. Use named internal contracts for shared operations and leave them out of the public API. Keep package initializers light. Deferred imports must obey the same direction as eager imports.
 - The [architecture tests](tests/contracts/test_architecture.py) check the installed module graph, including local imports, for cycles and forbidden dependencies. A new edge needs an explanation in the change and a review of both owners. Keep core contracts, visibility, history, receipts and tree operations independent of writers, recovery coordination, databases and HTTP.
 - Protect startup with the [fresh-interpreter checks](tests/contracts/test_contracts.py). Importing the base API must leave SQLite, SQL drivers, network adapters, settings providers, exporters, pollers and repair indexes unloaded. Check cold imports separately from first-use costs. Verify affected extras in isolation.
-- Preserve object identity through public imports, annotation resolution, workspace file keys, old receipts and generated schemas. Keep packaged resources beside their consumer and verify the wheel built from the source distribution. Check changes to logger names and update operator guidance.
+- Verify annotation resolution, workspace file keys, durable receipts and generated schemas. Document breaking changes and offline migrations. Reject unsupported formats safely without runtime upgrade branches. Keep packaged resources beside their consumer and verify the wheel built from the source distribution. Check changes to logger names and update operator guidance.
 - Keep journal encoding and continuity checks together. Validate durable positions before a transaction. Compare actual typed values across JSON round trips, including nested numeric unions and aliases. Exercise strict models through HTTP in JSON mode.
 - Recovery owns scoped indexes, checkpoints and the repair exchange. Publication maintains warm indexes. Missing indexes must leave the authorized snapshot path available. Keep SQLite locks and replica handles on the owning worker through teardown.
 - Isolate provider callbacks so failures preserve the original response or exception. Keep comparison implementations and benchmark helpers in tests.
@@ -121,7 +121,7 @@ Mirror the owner under `tests/` and put cross-package cases with the behavior th
 
 ## Maintain code and guide contracts
 
-- Before moving imports, check the migration table, examples and known consumers. Preserve documented aliases until a planned migration. Update the [API checks](tests/contracts/test_public_api.py) and reference together for intentional changes.
+- Before moving imports, check the [public imports](docs/reference.md#public-imports), examples and known consumers. Update callers, migration notes and [installed API checks](tests/contracts/test_public_api.py) together. Verify that a clean wheel omits retired paths.
 - Document complex internal operations at their definitions. State what must remain true across awaits, which data can be shared, and what happens on partial failure or exhausted budgets.
 - Review module boundaries by following callers. Keep a separate module for a distinct owner, optional dependency or shared algorithm. Reuse existing encoders, validators and recovery paths. Give each limit one owner and keep independent budgets separate even when their values match.
 - Label diagrams with reader actions and outcomes. Move superseded measurements and their reproduction details to [historical benchmarks](docs/historical-benchmarks.md). Link to current results from active guides.
@@ -130,6 +130,5 @@ Mirror the owner under `tests/` and put cross-package cases with the behavior th
 ## Finish each task
 
 Run `python scripts/check.py` and the applicable [maintenance checks](docs/reference.md#maintenance-checks). Storage, transaction and failover changes require disposable database coverage. Report missing infrastructure and skipped cases explicitly. Test Python model reads through the host boundary. Do not ship an application frontend or a second replica implementation.
-
 
 Review the diff for duplicate implementations and unintended API or dependency changes. Update the roadmap with test evidence for completed work and leave unverified items open. Report changes, test results and remaining risks. Keep release, deployment and hosted CI separate from local checks.

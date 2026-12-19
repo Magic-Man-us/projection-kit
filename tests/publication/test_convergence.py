@@ -7,9 +7,9 @@ import pytest
 from pydantic import BaseModel
 
 from projection_kit import Observation, Row, Scope
-from projection_kit.engine import Engine
-from projection_kit.journal import Journal
-from projection_kit.replica import Replica
+from projection_kit.publication.engine import Engine
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
 
 
 class Deployment(BaseModel):

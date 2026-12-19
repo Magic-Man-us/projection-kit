@@ -22,8 +22,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from projection_kit.errors import StorageError
-from projection_kit.inventory import (
+from projection_kit.contracts.errors import StorageError
+from projection_kit.ingestion.inventory import (
     DatabaseSource,
     InventoryColumns,
     reserve_revisions,
@@ -185,7 +185,7 @@ def test_sql_producers(variable: str) -> None:
 )
 def test_only_sql_null_deletes_a_record(variable: str | None) -> None:
     from projection_kit import Row, Scope, open_projection
-    from projection_kit.ingestion import ChangeFeed
+    from projection_kit.ingestion.feed import ChangeFeed
 
     async def check(url: str) -> None:
         db = create_async_engine(url)

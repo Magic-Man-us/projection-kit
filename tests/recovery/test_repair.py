@@ -7,10 +7,10 @@ import pytest
 
 from examples.tickets import Ticket, edit
 from projection_kit import Scope
-from projection_kit.engine import Engine
-from projection_kit.errors import ReplayError, StorageError
-from projection_kit.journal import Journal
-from projection_kit.replica import Replica
+from projection_kit.contracts.errors import ReplayError, StorageError
+from projection_kit.publication.engine import Engine
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
 from projection_kit.synchronization.receipts import channel_key, sign
 from tests.support.repair_reference import repair
 

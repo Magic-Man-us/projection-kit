@@ -7,10 +7,11 @@ from examples.demo import Ticket as Ticket
 from examples.demo import edit as edit
 from examples.demo import initial_tickets
 from projection_kit import Page, Scope
-from projection_kit.engine import Engine
-from projection_kit.journal import Journal
-from projection_kit.polling import Poller
-from projection_kit.replica import Replica
+from projection_kit.configuration.writer import PollSettings
+from projection_kit.ingestion.polling import Poller
+from projection_kit.publication.engine import Engine
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
 
 
 class Fixture:
@@ -27,7 +28,7 @@ async def main() -> None:
     scope = Scope(reader="B", policy_version="1", topics=frozenset({"payments"}))
     with Journal(Ticket) as journal, Replica(Ticket) as local:
         engine = Engine(journal, capacity=4)
-        poller = Poller(engine, source, interval=0.01)
+        poller = Poller(engine, source, settings=PollSettings(interval=0.01))
         await poller.scan()
         async with aclosing(engine.watch(scope)) as stream:
             local.apply(await anext(stream))

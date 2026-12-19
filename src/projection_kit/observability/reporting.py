@@ -8,6 +8,8 @@ from typing import Literal
 
 from .signals import _DEPTH, _SECONDS, _UTILIZATION, Telemetry
 
+__all__ = ["reporting"]
+
 type Exporter = Literal["otlp", "console", "none"]
 
 

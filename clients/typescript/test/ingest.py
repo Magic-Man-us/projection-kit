@@ -9,11 +9,12 @@ from publisher import authorize
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from examples.demo import Selection, Ticket
-from projection_kit.api import create_app
-from projection_kit.documents import DocumentRepository, RetentionPolicy, WriteRequest
-from projection_kit.engine import Engine
-from projection_kit.journal import Journal
-from projection_kit.write_api import Writer, add_ingestion
+from projection_kit.documents.models import RetentionPolicy, WriteRequest
+from projection_kit.documents.repository import DocumentRepository
+from projection_kit.publication.engine import Engine
+from projection_kit.storage.journal import Journal
+from projection_kit.transport.api import create_app
+from projection_kit.transport.write_api import Writer, add_ingestion
 from tests.support.host import identify
 
 

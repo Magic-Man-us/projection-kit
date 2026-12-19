@@ -16,16 +16,16 @@ from starlette.types import Message
 
 from examples.tickets import Ticket, edit
 from projection_kit import Observation, Row, Scope
-from projection_kit.api import create_app
-from projection_kit.engine import Engine
-from projection_kit.errors import WriterUnavailable
-from projection_kit.journal import Journal
-from projection_kit.models import Resume
+from projection_kit.contracts.errors import WriterUnavailable
+from projection_kit.contracts.models import Resume
+from projection_kit.contracts.wire import ResponseEnvelope
+from projection_kit.publication.engine import Engine
 from projection_kit.recovery.bootstrap import prime
 from projection_kit.recovery.checkpoint import restore
 from projection_kit.recovery.index import Index, IndexCache
 from projection_kit.recovery.protocol import Offer, Patch
-from projection_kit.wire import ResponseEnvelope
+from projection_kit.storage.journal import Journal
+from projection_kit.transport.api import create_app
 from tests.support.host import identify
 from tests.support.loopback import receive_once
 from tests.support.merkle_reference import replica_tree, tree_from_rows
@@ -286,17 +286,12 @@ def test_concurrent_restart(tmp_path: Path) -> None:
     asyncio.run(exercise())
 
 
-def test_clock_rollback_migration_and_cache_invalidation(tmp_path: Path) -> None:
-    import sqlite3
+def test_clock_rollback_and_cache_invalidation(tmp_path: Path) -> None:
+    from projection_kit.contracts.errors import StorageError
 
-    from projection_kit.errors import StorageError
-
-    path = str(tmp_path / "legacy")
-    original = edit("1", 1, "old", "red").row
-    assert original
-    with closing(sqlite3.connect(path)) as db, db:
-        db.execute("CREATE TABLE current (key TEXT PRIMARY KEY,revision INTEGER,payload TEXT)")
-        db.execute("INSERT INTO current VALUES ('1',1,?)", (original.model_dump_json(),))
+    path = tmp_path / "journal.db"
+    with Journal(Ticket, path) as initial:
+        initial.apply([edit("1", 1, "old", "red")])
 
     async def check() -> None:
         scope = grants("red")
@@ -416,10 +411,10 @@ def test_python_eviction_and_restart(
     tmp_path: Path, count: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Recover the same Python replica after real LRU displacement and journal reopen."""
-    from projection_kit.models import Cursor
+    from projection_kit.contracts.models import Cursor
     from projection_kit.recovery.checkpoint import Restored, lookup
     from projection_kit.recovery.stream import Session, repair
-    from projection_kit.replica import Replica
+    from projection_kit.replica.sqlite import Replica
 
     path = str(tmp_path / "owner.db")
     scope = grants("red")

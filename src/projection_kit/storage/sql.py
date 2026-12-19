@@ -32,9 +32,9 @@ with optional_dependency(("postgresql", "mysql"), "sqlalchemy"):
     from sqlalchemy.exc import SQLAlchemyError
     from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-    from .server import Lease, acquire_lease, database, history, install, rows, state, views
+    from .server import Lease, acquire_lease, history, rows, state, views
 
-__all__ = ["SqlProjection", "database", "install", "writer"]
+__all__ = ["SqlProjection", "writer"]
 
 
 @asynccontextmanager

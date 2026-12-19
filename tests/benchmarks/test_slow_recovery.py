@@ -12,13 +12,15 @@ from starlette.types import Scope as ASGIScope
 
 from examples.tickets import Ticket, edit
 from projection_kit import Observation, Scope
-from projection_kit.api import channel, create_multiplex_app
-from projection_kit.engine import Engine
-from projection_kit.journal import Journal
-from projection_kit.models import Contract, Cursor
+from projection_kit.configuration.timing import StreamSettings
+from projection_kit.contracts.models import Contract, Cursor
+from projection_kit.publication.engine import Engine
 from projection_kit.recovery.index import IndexCache
-from projection_kit.replica import Replica
-from projection_kit.workspace import ProjectionClient
+from projection_kit.replica.sqlite import Replica
+from projection_kit.storage.journal import Journal
+from projection_kit.transport.api import create_multiplex_app
+from projection_kit.transport.channels import channel
+from projection_kit.workspace.client import ProjectionClient
 from tests.support.host import identify
 from tests.support.loopback import serve
 
@@ -93,7 +95,7 @@ def test_writes_during_slow_recovery(
                 [channel("tickets", engine, Contract, authorize)],
                 identify=identify,
                 signing_key=b"k" * 32,
-                heartbeat=0.1,
+                timing=StreamSettings(heartbeat=0.1),
             )
             link = Paced(app, rate)
             async with asyncio.timeout(35), serve(link) as url:

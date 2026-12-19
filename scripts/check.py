@@ -125,16 +125,16 @@ def main() -> None:
         uv(*isolated, str(wheel), "python", "-m", "examples.tickets")
         # Each extra must work without dependencies supplied by the development group.
         for extra, imports in {
-            "client": "projection_kit.workspace",
-            "settings": "projection_kit.environment",
-            "documents": "projection_kit.documents, aiosqlite",
-            "http": "projection_kit.api, uvicorn",
-            "http,documents": "projection_kit.write_api",
-            "postgresql": "projection_kit.sql, projection_kit.postgresql, projection_kit.outbox, psycopg",
-            "mysql": "projection_kit.sql, asyncmy, cryptography",
-            "server": "projection_kit.api, projection_kit.sql, projection_kit.postgresql, psycopg, asyncmy",
+            "client": "projection_kit.workspace.client",
+            "settings": "projection_kit.configuration.environment",
+            "documents": "projection_kit.documents.repository, aiosqlite",
+            "http": "projection_kit.transport.api, uvicorn",
+            "http,documents": "projection_kit.transport.write_api",
+            "postgresql": "projection_kit.storage.sql, projection_kit.destinations.postgresql, projection_kit.emissions.outbox, psycopg",
+            "mysql": "projection_kit.storage.sql, asyncmy, cryptography",
+            "server": "projection_kit.transport.api, projection_kit.storage.sql, projection_kit.destinations.postgresql, psycopg, asyncmy",
             "telemetry": (
-                "projection_kit.observability, opentelemetry.sdk.trace, "
+                "projection_kit.observability.reporting, opentelemetry.sdk.trace, "
                 "opentelemetry.exporter.otlp.proto.http.trace_exporter"
             ),
         }.items():
