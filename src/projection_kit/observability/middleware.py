@@ -12,7 +12,7 @@ from opentelemetry import trace
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from pydantic import BaseModel
 
-from ..errors import _optional
+from ..contracts.errors import optional_dependency
 from .context import (
     AuditEvent,
     AuditSink,
@@ -27,7 +27,7 @@ from .context import (
 from .logs import failure
 from .signals import Operation, Telemetry, _trace_guard, telemetry
 
-with _optional("http", "starlette"):
+with optional_dependency("http", "starlette"):
     from starlette.datastructures import Headers, MutableHeaders
     from starlette.requests import ClientDisconnect
     from starlette.responses import Response

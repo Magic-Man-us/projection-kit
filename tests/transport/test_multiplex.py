@@ -21,10 +21,10 @@ from projection_kit.engine import Engine
 from projection_kit.errors import ReplayError, WriterUnavailable
 from projection_kit.journal import Journal
 from projection_kit.models import Contract, Cursor, Frame
-from projection_kit.multiplex import merge
 from projection_kit.observability import AuditEvent
 from projection_kit.replica import Replica
 from projection_kit.timing import StreamSettings
+from projection_kit.transport.multiplex import merge
 from projection_kit.wire import ProjectedError, ProjectedResponse
 from tests.support.host import identify
 from tests.support.loopback import receive_once, serve
@@ -511,7 +511,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(first.item, 1)
                 with (
                     patch.dict("projection_kit.observability.logs._recent", clear=True),
-                    self.assertLogs("projection_kit.multiplex", level="ERROR") as logs,
+                    self.assertLogs("projection_kit.transport.multiplex", level="ERROR") as logs,
                 ):
                     if error is None:
                         # Cancel the producer while the consumer holds the delivery.
@@ -534,12 +534,12 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         import gc
         import weakref
 
-        from projection_kit._recovery.delivery import DeliveryPlan
-        from projection_kit._recovery.delivery import Message as DeliveryMessage
-        from projection_kit.engine import _Reader
+        from projection_kit.publication.live import Reader
+        from projection_kit.recovery.delivery import DeliveryPlan
+        from projection_kit.recovery.delivery import Message as DeliveryMessage
 
         idle = asyncio.Event()
-        reader = _Reader()
+        reader = Reader()
         wait = reader.ready.wait
         frames = []
         acknowledge = DeliveryPlan.acknowledge
@@ -553,7 +553,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             return acknowledge(plan, message)
 
         with (
-            patch("projection_kit.engine._Reader", return_value=reader),
+            patch("projection_kit.publication.live.Reader", return_value=reader),
             patch.object(reader.ready, "wait", waiting),
             patch.object(DeliveryPlan, "acknowledge", observe),
         ):
@@ -705,8 +705,8 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((queue.resume.cursor.seq, products.resume.cursor.seq), (6, 2))
 
     async def test_snapshot_start_retires_outstanding_repair(self) -> None:
-        from projection_kit._recovery.protocol import Offer, Patch
         from projection_kit.models import Resume
+        from projection_kit.recovery.protocol import Offer, Patch
 
         replica = Replica(Ticket)
         self.addCleanup(replica.close)

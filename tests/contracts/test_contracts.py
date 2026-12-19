@@ -59,12 +59,19 @@ class ContractTests(unittest.TestCase):
                 "httpx",
                 "httpx_sse",
                 "pydantic_settings",
-                "projection_kit._recovery.checkpoint",
-                "projection_kit._recovery.index",
-                "projection_kit._recovery.protocol",
-                "projection_kit.journal",
+                "projection_kit.recovery.checkpoint",
+                "projection_kit.recovery.index",
+                "projection_kit.recovery.protocol",
+                "sqlite3",
+                "projection_kit.storage.journal",
+                "projection_kit.storage.sql",
+                "projection_kit.merkle.fingerprint",
+                "projection_kit.publication.batch",
                 "projection_kit.replica",
-                "projection_kit.registry",
+                "projection_kit.configuration.environment",
+                "projection_kit.emissions",
+                "projection_kit.workspace",
+                "projection_kit.query",
                 "projection_kit.ingestion",
             }
         )
@@ -85,7 +92,7 @@ from projection_kit.plans import DatasetPlan, DatasetSettings
 assert hints["plan"] == DatasetPlan | None
 TypeAdapter(ProjectionClient.__init__, config=ConfigDict(arbitrary_types_allowed=True))
 assert DatasetPlan(projections={"users": DatasetSettings()}).active["users"].enabled
-assert "projection_kit.environment" not in sys.modules
+assert "projection_kit.configuration.environment" not in sys.modules
 """,
             ],
             check=True,
@@ -100,7 +107,7 @@ assert "projection_kit.environment" not in sys.modules
                 """
 import importlib
 import sys
-from projection_kit.errors import _optional
+from projection_kit.contracts.errors import optional_dependency
 
 for feature, package, extra in (
     ("workspace", "httpx_sse", "client"),
@@ -136,7 +143,7 @@ for kind, driver in (("mysql", "asyncmy"), ("postgresql", "psycopg")):
 
 failure = ModuleNotFoundError("unrelated dependency", name="unrelated")
 try:
-    with _optional("client", "httpx"):
+    with optional_dependency("client", "httpx"):
         raise failure
 except ModuleNotFoundError as error:
     assert error is failure

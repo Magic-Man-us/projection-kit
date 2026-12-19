@@ -22,18 +22,19 @@ from sqlalchemy.pool import PoolProxiedConnection
 
 from examples.tickets import Ticket, edit
 from projection_kit import Observation, Row, Scope
-from projection_kit._sse import EventEncoder
-from projection_kit._sync.fingerprint import fingerprint
-from projection_kit._sync.receipts import valid
 from projection_kit.api import create_app
-from projection_kit.batch import Batch
 from projection_kit.engine import Engine
 from projection_kit.errors import ReplayError, RevisionConflict, StorageError, WriterUnavailable
 from projection_kit.journal import Journal
+from projection_kit.merkle.fingerprint import fingerprint
 from projection_kit.models import Frame, Snapshot
 from projection_kit.polling import SnapshotPoller
+from projection_kit.publication.batch import Batch
 from projection_kit.replica import Replica
-from projection_kit.sql import SqlProjection, database, history, install, rows, writer
+from projection_kit.storage.server import history, rows
+from projection_kit.storage.sql import SqlProjection, database, install, writer
+from projection_kit.synchronization.receipts import valid
+from projection_kit.transport.sse import EventEncoder
 from projection_kit.wire import ResponseEnvelope
 from tests.support.host import identify
 from tests.support.merkle_reference import tree_from_rows
@@ -51,7 +52,7 @@ def grants() -> Scope:
 class ApiTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         # Fixed synthetic generation and signing key for the v0.5.0 replay fixture.
-        with patch("projection_kit.journal.uuid4", return_value=UUID(int=0)):
+        with patch("projection_kit.storage.journal.uuid4", return_value=UUID(int=0)):
             journal = Journal(Ticket)
         self.addCleanup(journal.close)
         self.engine = Engine(journal)
@@ -373,7 +374,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
                 assert save.await_count == 1
 
     async def test_warm_read_cannot_save_old_index_at_new_head(self) -> None:
-        from projection_kit._recovery.checkpoint import restore
+        from projection_kit.recovery.checkpoint import restore
 
         async with writer(Ticket, self.db, self.name) as owner:
             await owner.commit([edit("a", 1, "open")])
@@ -392,7 +393,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
             assert first.root != current.root == restored.root
 
     async def test_warm_index_survives_sql_commit_without_a_new_snapshot(self) -> None:
-        from projection_kit._recovery.bootstrap import prime
+        from projection_kit.recovery.bootstrap import prime
 
         scope = grants()
         async with writer(
@@ -453,7 +454,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
                         return result
 
                     getattr(spool, operation).side_effect = blocked
-                    with patch("projection_kit.sql.TemporaryFile", return_value=spool):
+                    with patch("projection_kit.storage.sql.TemporaryFile", return_value=spool):
                         reading = asyncio.create_task(owner.collect(grants()))
                         try:
                             await entered.wait()
@@ -516,8 +517,8 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
             assert await owner.commit([edit("1", 1, "open")]) == 1
 
     async def test_rebuilt_checkpoint_replaces_impossible_sequence(self) -> None:
-        from projection_kit._recovery.bootstrap import prime
-        from projection_kit._recovery.checkpoint import restore
+        from projection_kit.recovery.bootstrap import prime
+        from projection_kit.recovery.checkpoint import restore
 
         scope = grants()
         async with writer(Ticket, self.db, self.name) as owner:
@@ -540,8 +541,8 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
             assert view and view.manifest.seq == recovered.head
 
     async def test_restore_after_sql_writer_replacement(self) -> None:
-        from projection_kit._recovery.bootstrap import prime
-        from projection_kit._recovery.checkpoint import restore
+        from projection_kit.recovery.bootstrap import prime
+        from projection_kit.recovery.checkpoint import restore
 
         scope = grants()
         async with writer(
@@ -587,7 +588,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
                 assert await view.select((prefix,)) is None
 
     async def test_scoped_repair_after_history_expiry(self) -> None:
-        from projection_kit._sync.receipts import channel_key, sign
+        from projection_kit.synchronization.receipts import channel_key, sign
         from tests.support.repair_reference import repair
 
         secret = os.urandom(32)
@@ -715,7 +716,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
                     async with aclosing(owner.catchup(grants())) as newer:
                         await anext(newer)
                         decode.reset_mock()  # Count only the two uncached HTTP readers.
-                        with patch("projection_kit._sse._MAX_BODY_BYTES", 1):
+                        with patch("projection_kit.transport.sse._MAX_BODY_BYTES", 1):
                             await read("B")
                             await read("B")
                         assert encode.call_count == 3 and decode.call_count == 2
@@ -737,7 +738,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
                     assert encoder._page(hidden)[1] == 0
                     assert encoder._bytes > cost
                 assert encoder._bytes == cost and list(encoder._pages) == [first.chunk]
-                with patch("projection_kit._sse._MAX_CHUNKS", 1):
+                with patch("projection_kit.transport.sse._MAX_CHUNKS", 1):
                     second = await anext(pages)
                     assert encoder._page(second)[0] != body
                     assert list(encoder._pages) == [second.chunk]
@@ -758,7 +759,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_shared_cold_start_and_typed_priming(self) -> None:
         """A repair seed and the first send share validation. Direct callers stay independent."""
-        from projection_kit._recovery.bootstrap import prime
+        from projection_kit.recovery.bootstrap import prime
 
         encoder = EventEncoder[Ticket](ResponseEnvelope[Ticket], "", True)
         async with writer(Ticket, self.db, self.name, chunk_size=1) as owner:
@@ -785,8 +786,8 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
         """An edit during bootstrap reaches the reader and releases the old page."""
         from weakref import ref
 
-        from projection_kit._recovery.delivery import DeliveryPlan
-        from projection_kit.engine import _SnapshotPage
+        from projection_kit.publication.live import SnapshotPage
+        from projection_kit.recovery.delivery import DeliveryPlan
         from projection_kit.timing import StreamSettings
 
         encoder = EventEncoder[Ticket](ResponseEnvelope[Ticket], "", True)
@@ -797,7 +798,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
             )
             async with aclosing(plan.messages(share_payloads=True)) as stream:
                 page = await anext(stream)
-                assert isinstance(page, _SnapshotPage)
+                assert isinstance(page, SnapshotPage)
                 assert encoder._page(page)[1] == 1
                 previous = ref(page)
                 await owner.commit([edit("x", 2, "closed")])
@@ -1087,7 +1088,7 @@ class SqlTests(unittest.IsolatedAsyncioTestCase):
     async def test_watermark_only_commit_preserves_repair_clocks(self) -> None:
         async with writer(Ticket, self.db, self.name) as owner:
             await owner.commit([edit("a", 1, "new")], 5)
-            with patch("projection_kit.sql.tick") as tick:
+            with patch("projection_kit.storage.sql.tick") as tick:
                 await owner.commit([], 6)
                 tick.assert_not_called()
         async with writer(Ticket, self.db, self.name) as reopened:

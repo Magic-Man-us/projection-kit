@@ -43,7 +43,7 @@ telemetry = [
 where = ["src"]
 
 [tool.setuptools.package-data]
-projection_kit = ["py.typed", "outbound.sql"]
+projection_kit = ["py.typed", "emissions/outbound.sql"]
 
 [dependency-groups]
 dev = [

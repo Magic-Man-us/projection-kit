@@ -51,7 +51,7 @@ Each batch size below is one observation. At full churn both strategies allocate
 | 100,000 | 100,000 | 199,999 | 199,999 | 1,529.491 | 2,251.924 |
 
 ```sh
-uv run --locked --all-extras python -m pytest -q -s tests/recovery/test_merkle.py -m benchmark --run-benchmarks
+uv run --locked --all-extras python -m pytest -q -s tests/merkle/test_merkle.py -m benchmark --run-benchmarks
 ```
 
 These local observations support incremental maintenance. They do not establish a recovery latency target. At the observed size, 100 separate full-size indexes would retain roughly 3.1 GiB by linear extrapolation. A production owner should bound total index memory and fall back to snapshots for uncached grant sets. The server repair path retains up to two visibility groups per owner and shares each across compatible subscribers.

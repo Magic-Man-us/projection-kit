@@ -5,6 +5,7 @@ Which existing component owns this behavior? Which duplicate path was removed or
 ## Evidence
 
 - [ ] Reviewed the [engineering standards](../AGENTS.md) and identified the applicable replica requirements.
+- [ ] Checked the [component map](../docs/reference.md#where-responsibilities-live) and explained any new dependency between packages.
 - [ ] Included a focused regression case or explained why it is unnecessary.
 - [ ] Ran the applicable maintenance checks and recorded results, skips and limitations below.
 

@@ -30,13 +30,11 @@ from starlette.types import ASGIApp, Message, Send
 
 from examples.tickets import Fixture, Ticket, edit
 from projection_kit import Page, Projection, Scope, Server, Settings, SQLite, open_projection
-from projection_kit._recovery.bootstrap import build_index
 from projection_kit.api import create_app
 from projection_kit.engine import Engine
 from projection_kit.errors import RevisionConflict, WriterUnavailable
 from projection_kit.journal import Journal
 from projection_kit.models import Resume
-from projection_kit.multiplex import merge
 from projection_kit.observability import (
     AuditEvent,
     JsonFormatter,
@@ -48,9 +46,11 @@ from projection_kit.observability import (
 from projection_kit.observability.context import log_audit
 from projection_kit.observability.logs import ContextFilter, failure
 from projection_kit.polling import Poller, PollingJob
+from projection_kit.recovery.bootstrap import build_index
 from projection_kit.registry import ProjectionRegistry
 from projection_kit.replica import Replica
 from projection_kit.sql import database, install, writer
+from projection_kit.transport.multiplex import merge
 from projection_kit.wire import ErrorEnvelope, ResponseEnvelope
 from tests.support.host import identify
 from tests.support.loopback import receive_once
@@ -177,7 +177,7 @@ class Monitoring(unittest.IsolatedAsyncioTestCase):
             local.apply(snapshot, commit_started_ns=1)
             self.engine.apply([edit("a", 1, "new")])
             delta = self.engine.sync(scope, snapshot.through)
-            with patch("projection_kit.replica.time_ns", return_value=2_000_000):
+            with patch("projection_kit.replica.sqlite.time_ns", return_value=2_000_000):
                 local.apply(delta, commit_started_ns=1_000_000)
                 local.apply(delta, commit_started_ns=1_000_000)
                 self.engine.apply([edit("a", 2, "changed")])

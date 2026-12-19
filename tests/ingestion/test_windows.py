@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from projection_kit import polling, windows
 from projection_kit.errors import PaginationError
+from projection_kit.ingestion import scheduling, windows
 from projection_kit.polling import PollingJob, PollSettings
 from projection_kit.windows import Phase, Progress, WindowPage, WindowPoller
 from tests.support.windows import NOW, Source
@@ -222,9 +222,11 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
         clock[0] += delay
         await asyncio.sleep(0)
 
-    for module in (polling, windows):
+    for module in (scheduling, windows):
         monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
-    monkeypatch.setattr(polling, "asyncio", SimpleNamespace(**(vars(asyncio) | {"sleep": sleep})))
+    monkeypatch.setattr(
+        scheduling, "asyncio", SimpleNamespace(**(vars(asyncio) | {"sleep": sleep}))
+    )
     return clock
 
 

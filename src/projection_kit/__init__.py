@@ -5,10 +5,11 @@ Use projection_kit.workspace for subscriptions and projection_kit.query for loca
 
 import logging
 
-from .backend import Server, Settings, SQLite, open_projection
-from .engine import Projection
-from .errors import ProjectionError
-from .models import Observation, Page, Row, Scope
+from .configuration.writer import Server, Settings, SQLite
+from .contracts.errors import ProjectionError
+from .contracts.models import Observation, Page, Row, Scope
+from .publication.backend import open_projection
+from .publication.live import Projection
 
 __all__ = [
     "Observation",

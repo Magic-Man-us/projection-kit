@@ -203,7 +203,9 @@ def test_embedded_collection_uses_direct_materialization() -> None:
         with closing(Journal(Ticket)) as journal:
             owner = Engine(journal, chunk_size=1)
             await owner.commit([edit("a", 1, "open"), edit("b", 1, "open")])
-            with patch("projection_kit.engine.TemporaryFile", side_effect=AssertionError):
+            with patch(
+                "projection_kit.publication.engine.TemporaryFile", side_effect=AssertionError
+            ):
                 snapshot = await owner.collect(scope)
                 assert snapshot == owner.sync(scope)
                 await owner.commit([edit("a", 2, "closed"), edit("b", 2, "open", "sales")])
@@ -216,7 +218,7 @@ def test_embedded_collection_uses_direct_materialization() -> None:
 
 @pytest.mark.parametrize("limit", ["MAX_ROWS", "MAX_STORAGE"])
 def test_checkpoint_and_stream_respect_the_same_seed_limit(limit: str) -> None:
-    from projection_kit._recovery.bootstrap import prime
+    from projection_kit.recovery.bootstrap import prime
 
     async def exercise() -> None:
         scope = Scope(reader="a", policy_version="1", topics=frozenset({"payments"}))
@@ -229,7 +231,7 @@ def test_checkpoint_and_stream_respect_the_same_seed_limit(limit: str) -> None:
                 if limit == "MAX_ROWS"
                 else len(pages[0].model_dump_json(round_trip=True).encode())
             )
-            with patch(f"projection_kit._recovery.bootstrap.{limit}", budget):
+            with patch(f"projection_kit.recovery.bootstrap.{limit}", budget):
                 assert await owner.checkpoint(scope) is None
                 stream = prime(owner, scope, owner.catchup(scope), typed=True)
                 assert {row.key async for page in stream for row in page.upserts} == {"a", "b"}
@@ -248,7 +250,9 @@ def test_cold_checkpoint_skips_spooling_and_warm_saves_retry() -> None:
             owner = Engine(journal, chunk_size=1)
             owner.apply([edit("a", 1, "open"), edit("b", 1, "open")])
             with (
-                patch("projection_kit.engine.TemporaryFile", side_effect=AssertionError),
+                patch(
+                    "projection_kit.publication.engine.TemporaryFile", side_effect=AssertionError
+                ),
                 patch.object(journal, "_save_view", side_effect=StorageError("offline")),
             ):
                 first = await owner.checkpoint(scope)
@@ -297,7 +301,7 @@ def test_checkpoint_save_cannot_mark_a_newer_head_persisted() -> None:
 def test_cancelled_checkpoint_joins_index_before_releasing_slot() -> None:
     from threading import Event
 
-    from projection_kit._recovery.index import Index
+    from projection_kit.recovery.index import Index
 
     async def exercise() -> None:
         scope = Scope(reader="a", policy_version="1", topics=frozenset({"payments"}))
@@ -337,7 +341,7 @@ def test_final_page_releases_prior_rows_and_build_slot() -> None:
     import weakref
     from contextlib import aclosing
 
-    from projection_kit._recovery.bootstrap import prime
+    from projection_kit.recovery.bootstrap import prime
 
     async def exercise() -> None:
         scope = Scope(reader="a", policy_version="1", topics=frozenset({"payments"}))
@@ -357,7 +361,7 @@ def test_final_page_releases_prior_rows_and_build_slot() -> None:
 def test_loop_shutdown_joins_owned_thread() -> None:
     from threading import Event
 
-    from projection_kit._sync import run_owned
+    from projection_kit.synchronization.tasks import run_owned
 
     closed = Event()
     premature_close: list[bool] = []

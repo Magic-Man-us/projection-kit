@@ -56,11 +56,11 @@ Hash the UTF-8 bytes of the literal `projection-kit/leaf/v1`, one zero byte, the
 
 ## Verification
 
-[Python tests](../tests/recovery/test_fingerprints.py) verify the [canonical records](../tests/recovery/records.json) across hash seeds.
+[Python tests](../tests/merkle/test_fingerprints.py) verify the [canonical records](../tests/merkle/records.json) across hash seeds.
 
 ```sh
 for seed in 1 423; do
-  PYTHONHASHSEED=$seed uv run --locked --all-extras python -m pytest tests/recovery/test_fingerprints.py
+  PYTHONHASHSEED=$seed uv run --locked --all-extras python -m pytest tests/merkle/test_fingerprints.py
 done
 ```
 

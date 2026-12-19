@@ -16,15 +16,15 @@ from starlette.types import Message
 
 from examples.tickets import Ticket, edit
 from projection_kit import Observation, Row, Scope
-from projection_kit._recovery.bootstrap import prime
-from projection_kit._recovery.checkpoint import restore
-from projection_kit._recovery.index import Index, IndexCache
-from projection_kit._recovery.protocol import Offer, Patch
 from projection_kit.api import create_app
 from projection_kit.engine import Engine
 from projection_kit.errors import WriterUnavailable
 from projection_kit.journal import Journal
 from projection_kit.models import Resume
+from projection_kit.recovery.bootstrap import prime
+from projection_kit.recovery.checkpoint import restore
+from projection_kit.recovery.index import Index, IndexCache
+from projection_kit.recovery.protocol import Offer, Patch
 from projection_kit.wire import ResponseEnvelope
 from tests.support.host import identify
 from tests.support.loopback import receive_once
@@ -305,7 +305,7 @@ def test_clock_rollback_migration_and_cache_invalidation(tmp_path: Path) -> None
             owner.apply([edit("2", 1, "extra", "red")])
             async for _ in prime(owner, scope, owner.catchup(scope)):
                 pass
-            from projection_kit._recovery.checkpoint import lookup
+            from projection_kit.recovery.checkpoint import lookup
 
             writes = journal.db.total_changes
             assert await lookup(owner, scope, False)
@@ -337,7 +337,7 @@ def test_clock_rollback_migration_and_cache_invalidation(tmp_path: Path) -> None
 def test_checkpoint_formats_capacity_and_overflow(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from projection_kit._recovery.checkpoint import checkpoint
+    from projection_kit.recovery.checkpoint import checkpoint
 
     async def check() -> None:
         with closing(Journal(Ticket, str(tmp_path / "views"))) as db:
@@ -352,10 +352,10 @@ def test_checkpoint_formats_capacity_and_overflow(
             assert python and portable and python.root != portable.root
             assert python.root == tree_from_rows(records, True).root
             assert portable.root == tree_from_rows(records, False).root
-            monkeypatch.setattr("projection_kit._recovery.checkpoint.MAX_SOURCE_ROWS", 1)
+            monkeypatch.setattr("projection_kit.recovery.checkpoint.MAX_SOURCE_ROWS", 1)
             owner.apply([edit(str(i), 2, "closed", "common") for i in range(5)])
             assert await restore(owner, scope) is None
-            monkeypatch.setattr("projection_kit.journal.MAX_VIEWS", 2)
+            monkeypatch.setattr("projection_kit.storage.journal.MAX_VIEWS", 2)
             other = grants("blue")
             await checkpoint(owner, Index.build(other, owner.sync(other).upserts), owner.head)
             assert db.db.execute("SELECT count(*) FROM repair_views").fetchone() == (2,)
@@ -416,9 +416,9 @@ def test_python_eviction_and_restart(
     tmp_path: Path, count: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Recover the same Python replica after real LRU displacement and journal reopen."""
-    from projection_kit._recovery.checkpoint import Restored, lookup
-    from projection_kit._recovery.stream import Session, repair
     from projection_kit.models import Cursor
+    from projection_kit.recovery.checkpoint import Restored, lookup
+    from projection_kit.recovery.stream import Session, repair
     from projection_kit.replica import Replica
 
     path = str(tmp_path / "owner.db")
@@ -577,8 +577,8 @@ def test_checkpoint_never_masks_writer_loss(method: str) -> None:
 
 
 def test_evicted_scope_and_pending_offer_after_ring_wrap(tmp_path: Path) -> None:
-    from projection_kit._recovery.checkpoint import checkpoint
-    from projection_kit._recovery.metadata import MAX_VIEWS
+    from projection_kit.recovery.checkpoint import checkpoint
+    from projection_kit.recovery.metadata import MAX_VIEWS
 
     async def check() -> None:
         path = str(tmp_path / "scopes.db")

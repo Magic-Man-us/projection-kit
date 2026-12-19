@@ -4,7 +4,9 @@
 
 ## Choosing imports
 
-The root exposes ten names. Use named imports from the owning module for advanced features. Public modules now declare their exports with `__all__`. Wildcard imports can lose incidental helpers and third-party names. Existing named imports of the five HTTP envelopes still work through `projection_kit.api`. New clients should import them from `projection_kit.wire`.
+For ordinary publisher code, start with `open_projection`. On a subscriber, use `ProjectionClient.subscribe` and call `get`, `read` or `watch` on its repository. You only need the lower-level engine and storage interfaces when taking over their lifecycle or providing an adapter.
+
+The root exposes ten names. Use the documented module imports below for advanced features. Each public module declares its supported names in `__all__`. Wildcard imports can lose incidental helpers and third-party names. Existing named imports of the five HTTP envelopes still work through `projection_kit.api`. New clients should import them from `projection_kit.wire`.
 
 The [embedded publisher](../README.md#embed-a-projection) uses five imports.
 
@@ -24,11 +26,15 @@ Five more names are available for specific needs.
 | Type a function that accepts a writer | `Projection` |
 | Handle operational failures at the application boundary | `ProjectionError` |
 
-Workspace clients use [`projection_kit.workspace`](workspace.md#subscribe-from-a-workspace) and [`projection_kit.query`](../src/projection_kit/query.py). Servers use [`projection_kit.api`](#one-http-contract). These imports keep optional HTTP dependencies out of the base install.
+Workspace clients use [`projection_kit.workspace`](workspace.md#subscribe-from-a-workspace) and [`projection_kit.query`](../src/projection_kit/query/compiler.py). Servers use [`projection_kit.api`](#one-http-contract). These imports keep optional HTTP dependencies out of the base install.
 
 For [shared configuration](configuration.md#configure-multiple-datasets), use `DatasetPlan` and `DatasetSettings` from `projection_kit.plans` with application-supplied values. The optional `projection_kit.environment` module provides `ProjectionPlan` for environment or YAML loading and `EnvironmentSettings` for one writer.
 
 ### Migrating existing imports
+
+**Package layout.** The [implementation map](#where-responsibilities-live) is for contributors. Applications can keep every import in the [supported list](#frozen-import-surface). For example, `projection_kit.engine.Projection` and the root `Projection` refer to the same class. The move preserves wire messages, SQLite filenames, existing journals, receipts and cursor formats. Module-specific [logger filters](observability.md) may need updating.
+
+Code that imported internals should use the documented APIs. In particular, `_sync`, `_recovery`, `_sse`, `_defaults`, `batch` and `multiplex` were implementation details. The [component map](#where-responsibilities-live) links to their owners for debugging.
 
 **Dataset plans.** Existing imports from `projection_kit.environment` still work. `ProjectionPlan` inherits the same validation as `DatasetPlan`. The workspace accepts either, and resolving constructor annotations requires only the client extra. The ten root imports are unchanged.
 
@@ -89,6 +95,20 @@ During stabilization the ten root imports above and the following module exports
 
 The [model adapter and destination interfaces](models-and-adapters.md) are opt-in additions. Existing imports, signatures and sync messages are unchanged. A PostgreSQL mirror requires its own table and checkpoint installation.
 
+## Callback types and shared values
+
+Python help for a type alias can show the interpreter's generic description. These names describe the inputs and decisions your application supplies.
+
+| Name | How to use it |
+| --- | --- |
+| `api.Identify` | Accept a FastAPI `Request` and asynchronously return the verified principal or `None` to deny access. |
+| `catalog.Kind` | Declare the stored scalar as `string`, `number` or `boolean`. Mixed values require an explicit choice. |
+| `catalog.Operator` | Select permitted comparisons for a catalog field. Use `contains` on strings, `in` for a tuple of choices and `is_null` without an operand. |
+| `emissions.Publish` | Await delivery of one selected event. Return `None` only after acceptance. Handle retries idempotently. |
+| `observability.AuditSink` | Accept one restricted audit event synchronously. Keep the callback short and send it only to an authorized destination. |
+| `polling.RetryDelay` | Accept the exception and a one-based attempt number. Return a positive finite delay in seconds or `None` to stop. |
+| `inventory.revision_counters` | Initialize the SQLAlchemy table with one counter per partition. Reserve revisions inside the same transaction as the [source writes](ingestion.md). |
+
 ## Read projection progress
 
 Use `projection.head` for the latest published sequence and `projection.watermark` for source progress. For manual commits, `mark` must be a nondecreasing integer from 0 through `2**63 - 1` on SQLite, PostgreSQL and MySQL. Omit it to keep the current watermark. Invalid checkpoints reject the entire batch. A source edit can advance the watermark without changing a visible row. To resume a reader, send its own last committed signed receipt. The global head cannot prove that a reader applied any rows.
@@ -108,7 +128,7 @@ await job.scan()  # One cycle. Use await job.run() for continuous polling.
 
 For a service lifespan, enter `async with job.running(retry_delay=adapter.retry_delay)` after opening the source and writer. Omit the callback for the default retry policy. The first page runs in the background. Gate reads on `job.progress.phase == Phase.LIVE`. An unexpectedly cancelled fetch raises a grouped `ProjectionError` in the host. Exiting the context stops and joins the worker before the source closes. A managed incremental `Poller` still completes its first scan before entry.
 
-The adapter implements [WindowSource](../src/projection_kit/windows.py). Initialize a new inventory with `Progress(phase=Phase.BACKFILL, watermark=datetime.now(UTC))`. Reload that inventory's validated progress on restart. Commit rows and any supplied progress in one transaction. A missing progress argument leaves the stored checkpoint unchanged. Apply overlapping pages idempotently.
+The adapter implements [WindowSource](../src/projection_kit/ingestion/windows.py). Initialize a new inventory with `Progress(phase=Phase.BACKFILL, watermark=datetime.now(UTC))`. Reload that inventory's validated progress on restart. Commit rows and any supplied progress in one transaction. A missing progress argument leaves the stored checkpoint unchanged. Apply overlapping pages idempotently.
 
 Use `scan()` for a paced page plus any due reconciliation work. For manual scheduling, `step()` reads one page and `reconcile_step()` performs one due inventory fetch or point lookup. On a single poller, all three methods take turns under one lock and share the same minimum request interval. For a new live window, an explicit cutoff at or before the watermark returns immediately without consuming a request or delaying the next window. Calling `step()` without a cutoff samples UTC after the wait. A sweep never moves the start of a live window. If a sweep fails, the next scan can retry that step at the request interval after the configured error backoff. A due live window still runs first. A failed verification keeps the candidate pending. A restored continuation keeps its stored bounds and starts a new local timing interval on its first request.
 
@@ -160,7 +180,7 @@ For Python signatures and parameter help, run `python -m pydoc projection_kit.wo
 
 Import envelopes from `projection_kit.wire` with the base package. For example, use `from projection_kit.wire import ResponseEnvelope`. Hosts use `projection_kit.api`, which also re-exports the envelopes.
 
-Applications provide a Pydantic query Q, projected value T and an async authorization function that maps a host-verified principal and query to an authorized Scope or None. The [HTTP adapter](../src/projection_kit/api.py) specializes the concrete OpenAPI models. The only projection route is POST /v1/sync. Use [create_multiplex_app](multiple-sources.md#one-connection-for-multiple-projections) to synchronize several projections over one SSE response with independent receipts. Writes enter through the trusted poller or engine.commit. No caller may submit reader grants through HTTP.
+Applications provide a Pydantic query Q, projected value T and an async authorization function that maps a host-verified principal and query to an authorized Scope or None. The [HTTP adapter](../src/projection_kit/transport/api.py) specializes the concrete OpenAPI models. The only projection route is POST /v1/sync. Use [create_multiplex_app](multiple-sources.md#one-connection-for-multiple-projections) to synchronize several projections over one SSE response with independent receipts. Writes enter through the trusted poller or engine.commit. No caller may submit reader grants through HTTP.
 
 | Message | Fields | Meaning |
 | --- | --- | --- |
@@ -219,7 +239,7 @@ Embedded SQLite collection uses the same direct read as `view.sync(scope, cursor
 Keep using `catchup` for disk-backed staging.
 
 For an embedded projection, call `await view.checkpoint(scope)` with a trusted reader grant.
-The [Checkpoint](../src/projection_kit/engine.py) returned by this method binds the reader cursor,
+The [Checkpoint](../src/projection_kit/publication/engine.py) returned by this method binds the reader cursor,
 source watermark, visible row count and Python repair root (`py-v1`, 64 lowercase hexadecimal characters) at one point in time.
 Keep this object local. Its scope contains the trusted grants. The package root and wire format
 are unchanged.
@@ -246,61 +266,60 @@ comparison when required. Never equate two missing digests.
 1. Capture a matching scope and head. Server databases use repeatable-read transactions and temporary spooling. SQLite freezes the local read on the owner loop. Large snapshots release the database read before yielding chunks. Provision protected temporary space proportional to concurrent authorized snapshots.
 2. The replica stages chunks by snapshot ID, sequence and index. It checks continuity, then swaps rows and commits the receipt together on the final chunk. An interrupted transfer leaves the last complete state authoritative. Reconnect from that state.
 3. Active readers register before catch-up. They discard pending hints covered by the snapshot, then apply later positions. A ring overwrite triggers log replay. An expired range requires a fresh authorized snapshot. The service synchronizes state and may coalesce repeated changes.
-4. The shared [batch planner](../src/projection_kit/batch.py) skips duplicates, rejects equal-revision conflicts and retains newer revisions even when the projected row is unchanged. Only visible changes enter history. For B observations and K distinct keys, grouping takes expected O(B) time and O(B) worst-case temporary space. Current-row lookups use groups of 500 keys, so the database handles ceil(K / 500) lookup statements inside the transaction. A normal batch mutates D current rows, V log entries and at most one metadata row, plus expired log deletions. Physical WAL and billed I/O depend on the database.
+4. The shared [batch planner](../src/projection_kit/publication/batch.py) skips duplicates, rejects equal-revision conflicts and retains newer revisions even when the projected row is unchanged. Only visible changes enter history. For B observations and K distinct keys, grouping takes expected O(B) time and O(B) worst-case temporary space. Current-row lookups use groups of 500 keys, so the database handles ceil(K / 500) lookup statements inside the transaction. A normal batch mutates D current rows, V log entries and at most one metadata row, plus expired log deletions. Physical WAL and billed I/O depend on the database.
 5. A completed single-page poll advances in memory and persists progress at most once per checkpoint interval by default, after the initial checkpoint. Multi-page windows checkpoint on completion. A crash can reread overlap without creating duplicate visible events. Use checkpoint_ms=0 for every window.
 
 
 ## Where responsibilities live
 
-Supply concrete Pydantic subclasses for query, response, row and document types. Registration rejects bare `BaseModel` before the first request or inventory read.
+Start with the operation you want to change. The package root exposes the [ten entry points](#choosing-imports) and keeps older public module paths available through direct imports. Implementation code lives under the directories below. Each directory has a matching test group.
 
-Applications define source mapping, permissions and views. The engine owns ordering and delivery. A subscriber resumes from its last committed receipt and reads local data through the same interface whichever path the engine takes.
+### Follow a write and a reconnect
 
 ```mermaid
 flowchart TD
-    A["Application supplies a record"] --> B["Validate and save it"]
-    B --> C["Publish the committed change"]
-    C --> D["Send to connected readers"]
-    C --> E["Keep recent changes for replay"]
-    C --> F["Update cached summaries"]
-    E --> G["Reconnect a workspace"]
-    F --> G
-    D --> H["Save local records and progress"]
-    G --> H
-    H --> I["Read or watch local records"]
+    Source["Ingest a typed observation"] --> Batch["Resolve revisions"]
+    Batch --> Commit["Commit rows, history and watermark"]
+    Commit --> Publish["Publish the committed sequence"]
+    Publish --> Live["Route changes by grant"]
+    Publish --> Retain["Retain replay and update indexes"]
+    Receipt["Reconnect with a receipt"] --> Resume{"Can this grant resume?"}
+    Retain --> Resume
+    Resume -->|Yes| Replay["Replay missing changes"]
+    Resume -->|History expired| Repair{"Can repair reconcile the view?"}
+    Resume -->|New view| Snapshot["Send an authorized snapshot"]
+    Repair -->|Yes| Patch["Send verified differences"]
+    Repair -->|No| Snapshot
+    Live --> Send["Stream authorized data"]
+    Replay --> Send
+    Patch --> Send
+    Snapshot --> Send
+    Send --> Install["Commit rows and progress together"]
+    Install --> Read["Query the local replica"]
 ```
 
-A first connection or incompatible grant requires a fresh authorized snapshot. Denied access stops delivery. Live readers queue sequence numbers and can reuse a plan when their visibility, interval and positions match. The ring stores the changes once. A slow reader can fall back to replay without blocking other readers.
+Authorization happens before selecting a recovery path. Denied access stops delivery. A snapshot replaces only the authorized view. The workspace advances its stored receipt after a complete local commit.
 
-| Component | Responsibility |
-| --- | --- |
-| [Writer setup](../src/projection_kit/backend.py) | Validate storage choices and open one owner. [Environment settings](../src/projection_kit/environment.py) add optional sources only on construction. [Defaults](../src/projection_kit/_defaults.py) supply shared values and limits. |
-| [Registry](../src/projection_kit/registry.py) | Manage polling jobs together. [Window polling](../src/projection_kit/windows.py) tracks backfill, catch-up and reconciliation. |
-| [Source inventory](../src/projection_kit/inventory.py) | Read ordered database changes. [Documents](../src/projection_kit/documents.py) own mutations and receipts. [Write API](../src/projection_kit/write_api.py) binds host authorization to ingestion. |
-| [ChangeFeed](../src/projection_kit/ingestion.py) | Read [committed inventory](ingestion.md), transform bounded pages, and checkpoint through the same engine. |
-| [Source and Poller](../src/projection_kit/polling.py) | Pace before choosing a cutoff, freeze window bounds across pages and restart failed windows with overlap. |
-| [Contracts](../src/projection_kit/models.py) | Pydantic DTOs for observations, rows, changes, scopes, cursors and frames. Generate a schema with Frame[Build].model_json_schema(). |
-| [Publication and routing](../src/projection_kit/engine.py) | Route the union of old and new topic memberships. Coalesce multiple edits into the final visible row or a removal. |
-| [Storage contract](../src/projection_kit/storage.py) | Define journal operations and local file ownership. [History](../src/projection_kit/_sync/history.py) checks generation, payload and sequence continuity for both journal implementations. |
-| [Typed identity](../src/projection_kit/_sync/identity.py) | Compare nested field types and normalize unordered containers for stable identities. |
-| [SQLite journal](../src/projection_kit/journal.py) | Atomically persist the current projection, deletion revisions, visible log entries and scan progress. |
-| [Batch planner](../src/projection_kit/batch.py) | Share revision checks, deduplication and stored leaf computation across journals. |
-| [SQL owner](../src/projection_kit/sql.py) | Hold the writer lease, persist batches and read durable history for PostgreSQL and MySQL. |
-| [Shared synchronization](../src/projection_kit/_sync/) | Define visibility, receipt signing, record fingerprints and Merkle operations independently of engine and transport. |
-| [Engine replay ring](../src/projection_kit/engine.py) | Keep one bounded copy of recent changes per owner. Validate absolute sequence tags on lookup. |
-| [Checkpoint metadata](../src/projection_kit/_recovery/metadata.py) | Journals maintain per-prefix change sequences with each committed batch. Watermark-only writes leave them untouched. [Recovery](../src/projection_kit/_recovery/checkpoint.py) uses an optional storage protocol to restore scoped summaries. |
-| [Recovery indexes](../src/projection_kit/_recovery/index.py) | Maintain scoped server trees using fingerprint and Merkle functions. Persist checkpoints separately from the replica index. |
-| [Repair stream](../src/projection_kit/_recovery/stream.py) | Coordinate offers, replies and patches when replay expires. The [snapshot bootstrap](../src/projection_kit/_recovery/bootstrap.py) seeds a scoped index from the stream. |
-| [Wire models](../src/projection_kit/wire.py) | Describe envelopes and channel selections. The [catalog](../src/projection_kit/catalog.py) describes allowed filters. |
-| [Stream timing](../src/projection_kit/timing.py) | Validate heartbeat and repair timeouts. [Multiplexing](../src/projection_kit/multiplex.py) bounds pending work per channel. |
-| [HTTP and SSE](../src/projection_kit/api.py) | Bind contracts, refresh grants after dequeue and retry each channel independently. |
-| [Delivery plan](../src/projection_kit/_recovery/delivery.py) | Choose replay, repair or replacement. Advance the cursor after the transport sends a complete frame or patch. |
-| [SSE encoder](../src/projection_kit/_sse.py) | Encode authorized messages and share eligible row bodies while keeping receipts specific to each reader. |
-| [Replica group](../src/projection_kit/client.py) | Validate request and channel identity, pair repair offers with patches and report committed cursors. |
-| [Python workspace](../src/projection_kit/workspace.py) | Own the stream and expose committed reads through the [local query compiler](../src/projection_kit/query.py). |
-| [Replica](../src/projection_kit/replica.py) | Commit local rows and cursor together. Reject replay gaps and ignore duplicate intervals. |
-| [Local index](../src/projection_kit/_recovery/replica_index.py) | Maintain and audit committed SQLite summaries for replica repair. |
-| [Observability](../src/projection_kit/observability/) | Record operations through host providers and deliver structured audit events. [Errors](../src/projection_kit/errors.py) define the exceptions callers handle. |
+### Find the implementation
+
+| Owner | Where to change behavior | Tests |
+| --- | --- | --- |
+| [Contracts](../src/projection_kit/contracts/) | [Records and cursors](../src/projection_kit/contracts/models.py), [typed identity](../src/projection_kit/contracts/identity.py), [mapping](../src/projection_kit/contracts/adapters.py), [catalog](../src/projection_kit/contracts/catalog.py) and [wire envelopes](../src/projection_kit/contracts/wire.py). | [Contracts](../tests/contracts/) |
+| [Configuration](../src/projection_kit/configuration/) | [Writer and polling settings](../src/projection_kit/configuration/writer.py), [stream timing](../src/projection_kit/configuration/timing.py), [dataset plans](../src/projection_kit/configuration/plans.py) and [optional settings sources](../src/projection_kit/configuration/environment.py). | [Configuration](../tests/configuration/) |
+| [Ingestion](../src/projection_kit/ingestion/) | [Incremental and snapshot pollers](../src/projection_kit/ingestion/polling.py), [retry and cancellation](../src/projection_kit/ingestion/scheduling.py), [windows](../src/projection_kit/ingestion/windows.py), [inventory](../src/projection_kit/ingestion/inventory.py) and [change feeds](../src/projection_kit/ingestion/feed.py). | [Ingestion](../tests/ingestion/) |
+| [Publication](../src/projection_kit/publication/) | [Open a writer](../src/projection_kit/publication/backend.py), [resolve one batch](../src/projection_kit/publication/batch.py), [route live changes and replay](../src/projection_kit/publication/live.py), [collect snapshots](../src/projection_kit/publication/snapshots.py) and [publish from an embedded journal](../src/projection_kit/publication/engine.py). | [Publication](../tests/publication/) |
+| [Storage](../src/projection_kit/storage/) | [Journal contract](../src/projection_kit/storage/base.py), [SQLite ownership](../src/projection_kit/storage/sqlite.py), [journal transactions](../src/projection_kit/storage/journal.py), [server leases and schema](../src/projection_kit/storage/server.py) and [SQL publication](../src/projection_kit/storage/sql.py). | [Storage](../tests/storage/) |
+| [Synchronization](../src/projection_kit/synchronization/) | [View membership](../src/projection_kit/synchronization/visibility.py), [receipt validation](../src/projection_kit/synchronization/receipts.py), [journal continuity](../src/projection_kit/synchronization/history.py) and [owned work](../src/projection_kit/synchronization/tasks.py). | [Synchronization](../tests/synchronization/) |
+| [Merkle](../src/projection_kit/merkle/) | Compute [record fingerprints](../src/projection_kit/merkle/fingerprint.py) and update the [compressed tree](../src/projection_kit/merkle/tree.py). | [Merkle](../tests/merkle/) |
+| [Recovery](../src/projection_kit/recovery/) | [Choose delivery](../src/projection_kit/recovery/delivery.py), [seed](../src/projection_kit/recovery/bootstrap.py) and [restore](../src/projection_kit/recovery/checkpoint.py) indexes, then [negotiate repairs](../src/projection_kit/recovery/stream.py) within [limits](../src/projection_kit/recovery/limits.py). | [Recovery](../tests/recovery/) |
+| [Transport](../src/projection_kit/transport/) | [HTTP routes](../src/projection_kit/transport/api.py), [channel grants](../src/projection_kit/transport/channels.py), [multiplexing](../src/projection_kit/transport/multiplex.py), [SSE encoding](../src/projection_kit/transport/sse.py) and [write routes](../src/projection_kit/transport/write_api.py). | [Transport](../tests/transport/) |
+| [Workspace](../src/projection_kit/workspace/) | [Connect, subscribe and watch](../src/projection_kit/workspace/client.py), [identify and track replicas](../src/projection_kit/workspace/subscriptions.py) and [serialize SQLite work](../src/projection_kit/workspace/worker.py). | [Workspace](../tests/workspace/) |
+| [Replica](../src/projection_kit/replica/) | [Validate channel messages](../src/projection_kit/replica/group.py), [install frames](../src/projection_kit/replica/sqlite.py) and [audit local indexes](../src/projection_kit/replica/index.py). | [Replica](../tests/replica/) |
+| [Query](../src/projection_kit/query/) | [Validate views and positions](../src/projection_kit/query/models.py), [compile SQL and plan indexes](../src/projection_kit/query/compiler.py), then [apply indexes and execute reads](../src/projection_kit/query/sqlite.py). | [Query](../tests/query/) |
+| [Documents](../src/projection_kit/documents/) | [Write requests and retention](../src/projection_kit/documents/models.py) and [idempotent inventory transactions](../src/projection_kit/documents/repository.py). | [Documents](../tests/documents/) |
+| [Destinations](../src/projection_kit/destinations/) | [Consume a scoped stream transactionally](../src/projection_kit/destinations/delivery.py) or [maintain a PostgreSQL mirror](../src/projection_kit/destinations/postgresql.py). | [Destinations](../tests/destinations/) |
+| [Emissions](../src/projection_kit/emissions/) | [Validate patches](../src/projection_kit/emissions/events.py), [deliver to callbacks](../src/projection_kit/emissions/delivery.py) or use the optional [outbox](../src/projection_kit/emissions/outbox.py) and its [trigger](../src/projection_kit/emissions/outbound.sql). | [Emissions](../tests/emissions/) |
+| [Observability](../src/projection_kit/observability/) | [Audit context](../src/projection_kit/observability/context.py), [module logging](../src/projection_kit/observability/logs.py), [signals](../src/projection_kit/observability/signals.py) and [optional exporting](../src/projection_kit/observability/reporting.py). | [Observability](../tests/observability/) |
 
 ## Recovery and logging
 
@@ -321,7 +340,7 @@ A first connection or incompatible grant requires a fresh authorized snapshot. D
 
 ## Test groups
 
-Organize tests by the behavior they exercise. Use [contracts](../tests/contracts/) for type and import guarantees, [ingestion](../tests/ingestion/) for adapters, [publication](../tests/publication/) for owner behavior and [storage](../tests/storage/) for persistence. Follow a change through [transport](../tests/transport/), [recovery](../tests/recovery/) and [workspace](../tests/workspace/). [Observability](../tests/observability/) and [documentation](../tests/documentation/) have dedicated checks. Shared host fixtures and independent reference implementations live in [support](../tests/support/).
+Start with the matching [owner tests](#find-the-implementation). The [architecture checks](../tests/contracts/test_architecture.py) enforce import direction and detect cycles. [Guide tests](../tests/documentation/) exercise examples and check links. Shared host fixtures and independent reference implementations live in [support](../tests/support/).
 
 Select measurements with the `benchmark` marker. It includes [standalone benchmarks](../tests/benchmarks/) and timed cases beside their recovery tests.
 

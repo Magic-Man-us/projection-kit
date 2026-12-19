@@ -35,7 +35,7 @@ A bucket groups nearby paths for comparison. Each ticket still has its own leaf.
 | Close T128 | Replace its leaf and update the path to the root | Both ticket positions |
 | Delete T128 | Drop the redundant branch and promote T002 | The surviving ticket contents |
 
-The [tree implementation](../src/projection_kit/_sync/merkle.py) reuses
+The [tree implementation](../src/projection_kit/merkle/tree.py) reuses
 unchanged nodes across a batch. Updating a branch in memory does not
 require a separate database write. [Follow recovery](#what-a-replica-actually-reads)
 or continue below for the exact encoding.
@@ -71,7 +71,7 @@ $$
 L(k,t,v) = H(T_L \Vert C([k,t,v]))
 $$
 
-Here $t$ is the ordered topic set and $v$ is the projected value. Changing status, key or topic membership changes the fingerprint. Advancing only a source revision or cursor leaves it unchanged. Python workspace repair uses [py-v1](../src/projection_kit/_recovery/protocol.py), which applies a second hash over its own tag, the v1 digest and compact sorted JSON of the value to preserve distinctions such as `1` versus `1.0`. Compare roots only within the same encoding.
+Here $t$ is the ordered topic set and $v$ is the projected value. Changing status, key or topic membership changes the fingerprint. Advancing only a source revision or cursor leaves it unchanged. Python workspace repair uses [py-v1](../src/projection_kit/recovery/protocol.py), which applies a second hash over its own tag, the v1 digest and compact sorted JSON of the value to preserve distinctions such as `1` versus `1.0`. Compare roots only within the same encoding.
 
 **3. Combine children in bit order.** With tag $T_B$ equal to `projection-kit/branch/v1` followed by the zero byte, the parent of left digest $l$ and right digest $r$ is
 
@@ -124,8 +124,8 @@ Run from the repository root. This uses internal helpers solely to check the dia
 uv run --locked --all-extras python - <<'PY'
 from hashlib import sha256
 from examples.tickets import edit
-from projection_kit._sync.fingerprint import fingerprint
-from projection_kit._sync.merkle import root_digest, tree
+from projection_kit.merkle.fingerprint import fingerprint
+from projection_kit.merkle.tree import root_digest, tree
 
 def branch(bit, left, right):
     return sha256(b"projection-kit/branch/v1\0" + bytes([bit]) + left + right).digest()
@@ -148,7 +148,7 @@ PY
 
 The engine already selects the union of authorized topics and coalesces repeated keys. Use one index for a projection owner, tenant, policy version and exact grant set. Readers can share a summary when their visibility matches. Each reader still needs its own receipt. The replica checks the binding and sequence before applying changes. The repair protocol sends scoped digests to authenticated replicas. Authentication and grant checks still belong to the existing service. A binding alone cannot authenticate an untrusted frame.
 
-The [tests](../tests/recovery/test_merkle.py) compare 100 deterministic mixed batches to an independent bit-string rebuild of each fresh authorized snapshot. They exercise overlapping grants, hidden edits, topic changes, deletions, wrong bindings, stale frames, forced key hash collisions and retry after failure.
+The [tests](../tests/merkle/test_merkle.py) compare 100 deterministic mixed batches to an independent bit-string rebuild of each fresh authorized snapshot. They exercise overlapping grants, hidden edits, topic changes, deletions, wrong bindings, stale frames, forced key hash collisions and retry after failure.
 
 ## Atomic leaf persistence
 
@@ -208,21 +208,21 @@ Sparse repair saves transferred row bodies and SQLite writes. Cold replicas and 
 
 ### Recovery transfer budget
 
-The [stream](../src/projection_kit/_recovery/stream.py) keeps live updates and replay first. For a frozen replacement it compares serialized UTF-8 JSON sizes. A warm index tracks the sum of row bytes as a conservative lower bound, avoiding a scan to size the replacement. If the offer alone reaches the size of all snapshot frames, it skips the exchange. After the [optional refinement](#optional-subdivision-for-large-proofs) it sends a patch only when all offers, replies and the patch fit strictly below the snapshot size and the existing work limits hold. The client API stays unchanged.
+The [stream](../src/projection_kit/recovery/stream.py) keeps live updates and replay first. For a frozen replacement it compares serialized UTF-8 JSON sizes. A warm index tracks the sum of row bytes as a conservative lower bound, avoiding a scan to size the replacement. If the offer alone reaches the size of all snapshot frames, it skips the exchange. After the [optional refinement](#optional-subdivision-for-large-proofs) it sends a patch only when all offers, replies and the patch fit strictly below the snapshot size and the existing work limits hold. The client API stays unchanged.
 
 This comparison excludes HTTP, SSE framing, response acknowledgments, compression and transit time. When a reply reveals dense changes, the snapshot still incurs the already exchanged offer and answer. The budget cannot guarantee lower latency or fewer total wire bytes for every attempt.
 
 ### Indexed Python workspace repair
 
-The [SQLite replica](../src/projection_kit/replica.py) stores the first byte of each hashed key with its row and indexes that column. A signed snapshot seeds at most 256 branch summaries and one root. The [snapshot checks](#snapshot-integrity) run before saving progress. Ordinary changes update the row and range index and mark each touched prefix dirty in the same transaction. No branch rebuild runs on each edit. Python and portable v1 roots use distinct cache entries because their numeric semantics differ. Both formats share the same two-entry, 64 MiB server payload budget.
+The [SQLite replica](../src/projection_kit/replica/sqlite.py) stores the first byte of each hashed key with its row and indexes that column. A signed snapshot seeds at most 256 branch summaries and one root. The [snapshot checks](#snapshot-integrity) run before saving progress. Ordinary changes update the row and range index and mark each touched prefix dirty in the same transaction. No branch rebuild runs on each edit. Python and portable v1 roots use distinct cache entries because their numeric semantics differ. Both formats share the same two-entry, 64 MiB server payload budget.
 
-On reconnect after replay expiry, a warm owner offers the authorized root and prefix hashes. The [local comparison](../src/projection_kit/_recovery/replica_index.py) reads only dirty or differing prefixes. After [maintenance](#recovery-maintenance), above 4,096 remaining candidate rows it declines after one overflow probe. On patch delivery the replica starts a write transaction, checks the previous receipt, applies the changed keys and reads dirty prefixes again. A root mismatch rolls back all edits. Success commits changed summaries, cleared dirty markers and the new receipt together. A concurrent deletion after comparison is covered by a regression test.
+On reconnect after replay expiry, a warm owner offers the authorized root and prefix hashes. The [local comparison](../src/projection_kit/replica/index.py) reads only dirty or differing prefixes. After [maintenance](#recovery-maintenance), above 4,096 remaining candidate rows it declines after one overflow probe. On patch delivery the replica starts a write transaction, checks the previous receipt, applies the changed keys and reads dirty prefixes again. A root mismatch rolls back all edits. Success commits changed summaries, cleared dirty markers and the new receipt together. A concurrent deletion after comparison is covered by a regression test.
 
 For B rows across P selected prefixes the indexed SQL reads cost O(P log N + B). Local rehashing also processes the selected payloads and sorts their paths. Uniform hashing places about N/256 rows in a prefix. Clean summaries assume intact SQLite pages and enabled triggers. Older databases with missing prefixes use full comparison until those rows are replaced. After restart the server first attempts [durable repair](#durable-server-repair) with the Python digest format.
 
 ### Durable server repair
 
-[Checkpoints](../src/projection_kit/_recovery/checkpoint.py) store up to 256 branch hashes, row counts and byte totals per view. A view is keyed by generation, model schema, digest format, tenant, policy version and sorted topics. Python and portable v1 views use separate keys. Readers with equivalent grants can share a checkpoint. The existing reader-specific signed receipt and authorization checks still apply.
+[Checkpoints](../src/projection_kit/recovery/checkpoint.py) store up to 256 branch hashes, row counts and byte totals per view. A view is keyed by generation, model schema, digest format, tenant, policy version and sorted topics. Python and portable v1 views use separate keys. Readers with equivalent grants can share a checkpoint. The existing reader-specific signed receipt and authorization checks still apply.
 
 1. A complete authorized bootstrap seeds a checkpoint. Each projection partition retains up to 128 checkpoints. Only the journal stores durable ticket payloads.
 2. Each commit records the most recent change sequence of each affected prefix in the same transaction as the rows, history and head. This includes removals and changes of visibility. The writer updates one fixed-size set of at most 256 sequence entries regardless of subscriber count.

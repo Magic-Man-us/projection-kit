@@ -17,7 +17,8 @@ from projection_kit.catalog import LocalIndex
 from projection_kit.client import ReplicaGroup
 from projection_kit.models import Chunk, Contract, Cursor, Frame, Resume
 from projection_kit.observability import Telemetry, telemetry
-from projection_kit.query import Predicate, View, _apply_indexes
+from projection_kit.query import Predicate, View
+from projection_kit.query.sqlite import apply_indexes
 from projection_kit.replica import Replica
 from projection_kit.wire import ProjectedResponse
 from projection_kit.workspace import ProjectionClient
@@ -143,9 +144,9 @@ def test_reconnect_offline_reads_and_invalid_cursor(tmp_path: Path, changed: boo
             )
             query.team = "changed"
             with (
-                patch("projection_kit.workspace.ReplicaGroup", wraps=ReplicaGroup) as groups,
+                patch("projection_kit.workspace.client.ReplicaGroup", wraps=ReplicaGroup) as groups,
                 patch(
-                    "projection_kit.workspace._apply_indexes", wraps=_apply_indexes
+                    "projection_kit.workspace.client.apply_indexes", wraps=apply_indexes
                 ) as reconciles,
             ):
                 async with client:

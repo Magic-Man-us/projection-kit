@@ -104,11 +104,11 @@ def test_delta_behind_local_read(tmp_path: Path) -> None:
                 through=Cursor(binding="ci", seq=0),
                 upserts=(previous, *(ticket(str(i), "open") for i in range(rows - 1))),
             )
-            await client._call(repo._replica.apply, snapshot)
+            await client._worker.call(repo._replica.apply, snapshot)
             client._confirm("tickets", 0, catalog, repaired=False)
             seq = 0
             for indexes in [(), ("status",)]:
-                await client._call(configure_indexes, repo._replica, catalog, indexes)
+                await client._worker.call(configure_indexes, repo._replica, catalog, indexes)
                 wait, total = Latency(), Latency()
                 for _ in range(20):
                     seq += 1
@@ -124,7 +124,7 @@ def test_delta_behind_local_read(tmp_path: Path) -> None:
                         read = tasks.create_task(page(started))
                         await started.wait()
                         queued = perf_counter()
-                        applying = await client._call(commit, delta)
+                        applying = await client._worker.call(commit, delta)
                         wait.add((applying - queued) * 1000)
                         total.add((perf_counter() - queued) * 1000)
                     client._confirm("tickets", seq, catalog, repaired=False)

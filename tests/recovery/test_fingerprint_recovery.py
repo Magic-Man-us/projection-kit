@@ -9,13 +9,13 @@ from pydantic import BaseModel
 
 from examples.tickets import Ticket, edit
 from projection_kit import Scope
-from projection_kit._recovery import protocol
-from projection_kit._sync.fingerprint import fingerprint
-from projection_kit._sync.merkle import key_prefix
 from projection_kit.engine import Engine
 from projection_kit.errors import ReplayError
 from projection_kit.journal import Journal
+from projection_kit.merkle.fingerprint import fingerprint
+from projection_kit.merkle.tree import key_prefix
 from projection_kit.models import Chunk, Cursor, Frame, Resume, Row
+from projection_kit.recovery import protocol
 from projection_kit.replica import Replica
 from tests.support.merkle_reference import MerkleIndex, stored_root
 
@@ -311,7 +311,7 @@ def test_sqlite_leaf_write_cost(tmp_path: Path) -> None:
             (
                 nullcontext()
                 if enabled
-                else patch("projection_kit.batch.stored_leaf", return_value=None)
+                else patch("projection_kit.publication.batch.stored_leaf", return_value=None)
             ),
         ):
             j.db.execute("PRAGMA wal_autocheckpoint=0")
@@ -333,7 +333,7 @@ def _install_and_exit(path: str, after_commit: bool, targeted: bool) -> None:
     import asyncio
     import os
 
-    from projection_kit._sync.receipts import sign
+    from projection_kit.synchronization.receipts import sign
     from tests.support.repair_reference import repair
 
     engine = Engine(Journal(Ticket), chunk_size=1)
@@ -390,7 +390,7 @@ def test_process_death_during_install(tmp_path: Path, after_commit: bool, target
         child.close()
     with closing(Replica(Ticket, path)) as replica:
         assert replica.resume and replica.resume.cursor.seq == (3 if after_commit else 1)
-        from projection_kit._sync.receipts import sign
+        from projection_kit.synchronization.receipts import sign
 
         assert replica.resume == sign(b"k" * 32, replica.resume.cursor)
         assert (replica.get("b") is not None) == after_commit
@@ -409,7 +409,7 @@ def test_signed_seed_builds_one_bucket_at_a_time(
     count: int, chunk_size: int | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Keep the full reference root and every branch without a full-size working tree."""
-    from projection_kit._sync.merkle import _Node, tree
+    from projection_kit.merkle.tree import Node, tree
     from tests.support.merkle_reference import replica_tree
 
     cursor = Cursor(binding="scope", seq=count)
@@ -420,7 +420,7 @@ def test_signed_seed_builds_one_bucket_at_a_time(
     )
     sizes: list[int] = []
 
-    def measured(records: Iterable[tuple[str, bytes | None]]) -> _Node | None:
+    def measured(records: Iterable[tuple[str, bytes | None]]) -> Node | None:
         result = tree(records)
         assert result is not None
         sizes.append(result.size)

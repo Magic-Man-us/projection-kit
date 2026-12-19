@@ -10,6 +10,7 @@ from pkgutil import iter_modules
 from typing import get_type_hints
 
 import pytest
+from pydantic import BaseModel
 
 import projection_kit as kit
 from projection_kit import errors
@@ -103,12 +104,22 @@ def test_help_covers_parameters() -> None:
         for module, names in re.findall(r"^\| `(\w+)` \| ([^|]+)\|", table, re.M)
     }
     targets: set[object] = set()
-    for module in iter_modules(kit.__path__):
-        if module.name.startswith("_") or module.name in {"batch", "multiplex"}:
-            continue
-        public = import_module(f"projection_kit.{module.name}")
+    # The documented modules are the public surface. Ownership packages can
+    # also organize internal code without creating new supported imports.
+    discovered = {item.name for item in iter_modules(kit.__path__)}
+    assert discovered == exports.keys() | {
+        "configuration",
+        "contracts",
+        "merkle",
+        "publication",
+        "recovery",
+        "synchronization",
+        "transport",
+    }
+    for module, supported in exports.items():
+        public = import_module(f"projection_kit.{module}")
         names = public.__all__
-        assert set(names) == exports.pop(module.name, None), module.name
+        assert set(names) == supported, module
         assert names and len(set(names)) == len(names)
         for name in names:
             obj = getattr(public, name)
@@ -116,6 +127,13 @@ def test_help_covers_parameters() -> None:
                 continue
             assert obj.__doc__, name
             if inspect.isclass(obj):
+                if issubclass(obj, BaseModel):
+                    # A model can accept a field through **data or an alias. Check
+                    # the declared field names independently of the constructor.
+                    args = (inspect.getdoc(obj) or "").partition("Args:\n")[2].split("\n\n")[0]
+                    documented = set(re.findall(r"^    (\w+): +\S", args, re.M))
+                    missing = obj.model_fields.keys() - documented
+                    assert not missing, (module, name, missing)
                 if issubclass(obj, (BaseException, str)):
                     continue
                 for base in obj.__mro__:
@@ -131,7 +149,6 @@ def test_help_covers_parameters() -> None:
                         elif inspect.isfunction(member):
                             targets.add(member)
             targets.add(obj)
-    assert not exports, f"missing public modules: {sorted(exports)}"
     for target in targets:
         assert callable(target) and target.__doc__, target
         help_text = inspect.getdoc(target) or ""
@@ -167,13 +184,14 @@ def test_help_covers_parameters() -> None:
 
 
 def test_recovery_invariants_have_help() -> None:
-    from projection_kit._recovery import checkpoint, index, protocol, replica_index, stream
-    from projection_kit._sync import merkle
-    from projection_kit.client import ReplicaGroup, _query_data
+    from projection_kit.merkle import tree as merkle
+    from projection_kit.recovery import checkpoint, index, protocol, stream
     from projection_kit.replica import Replica
+    from projection_kit.replica import index as replica_index
+    from projection_kit.replica.group import ReplicaGroup, query_data
 
     for operation in (
-        _query_data,
+        query_data,
         ReplicaGroup._answer,
         ReplicaGroup._patch,
         ProjectionClient._open,
@@ -188,7 +206,7 @@ def test_recovery_invariants_have_help() -> None:
         checkpoint.Restored.select,
         checkpoint.BranchCache.read,
         merkle._split,
-        merkle._update,
+        merkle.update_tree,
         replica_index.inventory,
         replica_index.refresh,
         replica_index.audit,

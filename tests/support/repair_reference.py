@@ -3,16 +3,16 @@
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 
+from projection_kit.storage.sqlite import database_operation
 from pydantic import BaseModel
 
-from projection_kit._recovery.protocol import repair_digest
-from projection_kit._sync.merkle import root_digest, tree
-from projection_kit._sync.receipts import channel_key, sign, valid
 from projection_kit.engine import Projection
 from projection_kit.errors import ReplayError
+from projection_kit.merkle.tree import root_digest, tree
 from projection_kit.models import Cursor, Row, Scope
+from projection_kit.recovery.protocol import repair_digest
 from projection_kit.replica import Replica
-from projection_kit.storage import database_operation
+from projection_kit.synchronization.receipts import channel_key, sign, valid
 from tests.support.merkle_reference import differences
 
 

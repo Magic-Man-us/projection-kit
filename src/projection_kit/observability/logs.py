@@ -10,7 +10,7 @@ from typing import LiteralString
 
 from opentelemetry import trace
 
-from ..errors import ProjectionError
+from ..contracts.errors import ProjectionError
 from .context import current_request
 
 

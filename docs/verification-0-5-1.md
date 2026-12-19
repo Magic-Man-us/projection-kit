@@ -38,7 +38,7 @@ One visible edit favored repair at both sizes. At 1% changes the smaller case st
 
 In a separate two-reader check, moving every tenth edited row out of one reader’s grant left 90,000 rows for that reader and 100,000 for the other after a full update. Both replicas and signed receipts matched fresh snapshots. Hidden edits appeared in neither replica.
 
-The [index-only benchmark](../tests/recovery/test_merkle.py) retained 2.15 MB at 6,000 rows and 33.58 MB at 100,000. Its p95 single-edit update took 0.159 ms and 0.108 ms respectively. These measurements exclude database commits. For 20 reopened 100,000-row replicas the [single-edit repair test](../tests/recovery/test_repair_stream.py) read 690–816 rows per repair with p95 of 66.42 ms.
+The [index-only benchmark](../tests/merkle/test_merkle.py) retained 2.15 MB at 6,000 rows and 33.58 MB at 100,000. Its p95 single-edit update took 0.159 ms and 0.108 ms respectively. These measurements exclude database commits. For 20 reopened 100,000-row replicas the [single-edit repair test](../tests/recovery/test_repair_stream.py) read 690–816 rows per repair with p95 of 66.42 ms.
 
 ## Release matrix
 

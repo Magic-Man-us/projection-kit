@@ -8,7 +8,7 @@ import pytest
 from pydantic import BaseModel, ConfigDict, Field
 
 from projection_kit import Observation, Row, Scope
-from projection_kit._sync.identity import identity_data
+from projection_kit.contracts.identity import identity_data
 from projection_kit.engine import Engine
 from projection_kit.errors import RevisionConflict
 from projection_kit.journal import Journal
@@ -166,8 +166,8 @@ def test_nested_dataclass_cannot_hide_serialization_loss() -> None:
     from dataclasses import dataclass, field
     from typing import Annotated
 
-    from projection_kit.client import _query_data
     from projection_kit.models import Contracts
+    from projection_kit.replica.group import query_data
 
     @dataclass
     class Details:
@@ -181,7 +181,7 @@ def test_nested_dataclass_cannot_hide_serialization_loss() -> None:
     with pytest.raises(ValueError, match="round-trip"):
         Contracts(Item).encode(entry)
     with pytest.raises(ValueError, match="round-trip"):
-        _query_data(item)
+        query_data(item)
 
 
 @pytest.mark.parametrize("fold", [0, 1])
@@ -190,7 +190,7 @@ def test_repeated_hour_in_unordered_values(fold: int) -> None:
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
-    from projection_kit._sync.identity import same_value
+    from projection_kit.contracts.identity import same_value
     from projection_kit.models import Contracts
 
     @dataclass(frozen=True)

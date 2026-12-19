@@ -109,6 +109,18 @@ The client can use one error decoder for the JSON body and the SSE error event's
 
 ## JSON logs and exception handling
 
+Filtering on `projection_kit` continues to include all descendants. The audit channel remains `projection_kit.audit`. If you filter individual module names, update the following paths under `projection_kit`.
+
+| Previous logger | Current logger |
+| --- | --- |
+| `engine` | `publication.engine` and `publication.live` |
+| `polling` | `ingestion.polling` and `ingestion.scheduling` |
+| `sql` | `storage.server` |
+| `api` | `transport.channels` |
+| `multiplex` | `transport.multiplex` |
+| `outbox` | `emissions.outbox` |
+| `_recovery.checkpoint` | `recovery.checkpoint` |
+
 Applications with Python logging already configured can skip setup. The package installs only a silent `NullHandler` on import. Module loggers propagate through `projection_kit` to the host. Control the package and audit logger independently.
 
 ```python
@@ -135,7 +147,7 @@ With the built-in JSON destination, search by `event` and `projection_context.re
 ```json
 {
   "level": "WARNING",
-  "logger": "projection_kit.polling",
+  "logger": "projection_kit.ingestion.scheduling",
   "event": "poll.retry",
   "error_type": "TransientSourceError",
   "error_code": "transient_source",

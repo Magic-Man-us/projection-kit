@@ -438,8 +438,24 @@ def test_workspace(
         asyncio.run(db.dispose())
 
 
+def test_component_map_tracks_package_and_test_owners() -> None:
+    reference = (ROOT / "docs/reference.md").read_text()
+    table = reference.split("### Find the implementation")[1].split("\n## ")[0]
+    owners = {p.parent.name for p in (ROOT / "src/projection_kit").glob("*/__init__.py")}
+    assert set(re.findall(r"\(\.\./src/projection_kit/(\w+)/\)", table)) == owners
+    for name in owners:
+        assert f"(../tests/{name}/)" in table
+        assert any((ROOT / "tests" / name).glob("test_*.py")), name
+
+
 def test_local_guide_links() -> None:
-    for path in [*GUIDES, ROOT / "AGENTS.md"]:
+    for path in [
+        *GUIDES,
+        ROOT / "AGENTS.md",
+        ROOT / "CONTRIBUTING.md",
+        ROOT / "llms.txt",
+        ROOT / ".github/pull_request_template.md",
+    ]:
         prose = re.sub(r"^```.*?^```", "", path.read_text(), flags=re.M | re.S)
         prose = re.sub(r"`[^`\n]*`", "", prose)
         for link in re.findall(r"\[[^\]\n]+\]\(([^)\s]+)\)", prose):
