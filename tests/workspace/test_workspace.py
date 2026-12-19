@@ -512,6 +512,55 @@ def test_watches_observe_commits_and_interruptions_while_paused(tmp_path: Path) 
     asyncio.run(check())
 
 
+@pytest.mark.parametrize(("limit", "queries_per_pair"), [(50, 1), (10_000, 2)])
+def test_overlapping_watches_share_sql_only(
+    tmp_path: Path, limit: int, queries_per_pair: int
+) -> None:
+    class MutableTicket(BaseModel):
+        status: str
+
+    async def check() -> None:
+        database = f"sqlite+aiosqlite:///{tmp_path}/db"
+        async with asyncio.timeout(6), host(database, asyncio.Event()) as url:
+            client = session(url, tmp_path)
+            tickets = client.subscribe("tickets", MutableTicket, Selection(team="ci"))
+            async with client:
+                await client.wait_until_ready()
+                queries: list[str] = []
+
+                def trace(sql: str) -> None:
+                    if sql.startswith("SELECT") and "FROM items WHERE" in sql and "ORDER BY" in sql:
+                        queries.append(sql)
+
+                await client._call(tickets._replica.db.set_trace_callback, trace)
+                watches = [tickets.watch(View(limit=limit)) for _ in range(3)]
+                async with client._gate:
+                    cancelled, first, second = [
+                        asyncio.ensure_future(anext(watch)) for watch in watches
+                    ]
+                    await asyncio.sleep(0)
+                    cancelled.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await cancelled
+                left, right = await asyncio.gather(first, second)
+                assert left == right and len(queries) == queries_per_pair
+                left[0].value.status = "local mutation"
+                assert right[0].value.status != "local mutation"
+
+                # A repair can change rows without advancing the sequence.
+                client._state("tickets", "ready")
+                updated = await asyncio.gather(anext(watches[1]), anext(watches[2]))
+                assert all(rows == right for rows in updated)
+                assert len(queries) == 2 * queries_per_pair
+                fresh = tickets.watch(View(limit=limit))
+                assert await anext(fresh) == right
+                assert len(queries) == 2 * queries_per_pair + 1
+                for watch in (*watches, fresh):
+                    await watch.aclose()
+
+    asyncio.run(check())
+
+
 class TicketWithOwner(Contract):
     status: str
     owner: str
@@ -523,6 +572,37 @@ class TicketWithOptionalField(Ticket):
 
 class NumericTicket(Contract):
     status: int
+
+
+def test_overlapping_watches_distinguish_boolean_and_numeric_filters(tmp_path: Path) -> None:
+    async def check() -> None:
+        with Journal(NumericTicket) as journal:
+            catalog = Catalog.from_model(NumericTicket, include={"status"})
+            app = create_multiplex_app(
+                [channel("tickets", Engine(journal), Selection, grant, catalog=catalog)],
+                identify=identify,
+                signing_key=b"x" * 32,
+            )
+            async with asyncio.timeout(5), serve(app) as url:
+                client = session(url, tmp_path)
+                tickets = client.subscribe("tickets", NumericTicket, Selection(team="ci"))
+                async with client:
+                    await client.wait_until_ready()
+                    valid = tickets.watch(View(filter=Predicate(field="status", op="eq", value=1)))
+                    invalid = tickets.watch(
+                        View(filter=Predicate(field="status", op="eq", value=True))
+                    )
+                    async with client._gate:
+                        first = asyncio.ensure_future(anext(valid))
+                        second = asyncio.ensure_future(anext(invalid))
+                        await asyncio.sleep(0)
+                    assert await first == ()
+                    with pytest.raises(ValueError, match="invalid field operand"):
+                        await second
+                    await valid.aclose()
+                    await invalid.aclose()
+
+    asyncio.run(check())
 
 
 @pytest.mark.parametrize(

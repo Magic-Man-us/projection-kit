@@ -108,14 +108,15 @@ class RepairTests(unittest.IsolatedAsyncioTestCase):
         assert self.local.get("one") == edit("one", 3, "later").row
 
     async def test_rollback_on_verification_or_receipt_failure(self) -> None:
-        self.owner.apply([edit("one", 2, "new")])
+        self.owner.apply([edit("one", 2, "new"), edit("three", 1, "new")])
         db = self.local.db
-        db.execute("""CREATE TRIGGER corrupt AFTER INSERT ON items BEGIN
-                     DELETE FROM items WHERE key='two'; END""")
-        with pytest.raises(ReplayError, match="root mismatch"):
-            await self.run_repair()
-        assert self.local.get("two") is not None
-        db.execute("DROP TRIGGER corrupt")
+        for operation in ("INSERT", "UPDATE"):
+            db.execute(f"""CREATE TRIGGER corrupt AFTER {operation} ON items BEGIN
+                         DELETE FROM items WHERE key='two'; END""")
+            with pytest.raises(ReplayError, match="root mismatch"):
+                await self.run_repair()
+            assert self.local.get("two") is not None and self.local.get("three") is None
+            db.execute("DROP TRIGGER corrupt")
         db.execute("""CREATE TRIGGER fail BEFORE INSERT ON progress BEGIN
                      SELECT RAISE(ABORT,'interrupted'); END""")
         with pytest.raises(StorageError):
@@ -123,7 +124,7 @@ class RepairTests(unittest.IsolatedAsyncioTestCase):
         assert self.local.resume == self.old
         assert self.local.get("one") == edit("one", 1, "open").row
         db.execute("DROP TRIGGER fail")
-        assert await self.run_repair() == 1
+        assert await self.run_repair() == 2
 
     async def test_partial_transfer_and_advanced_replica(self) -> None:
         from contextlib import aclosing

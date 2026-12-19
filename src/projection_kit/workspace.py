@@ -20,13 +20,22 @@ from ._defaults import valid_duration
 from ._recovery.protocol import Answer
 from ._sync import finish
 from ._sync.identity import identity_hash
-from .catalog import Catalog, _validate_paths
+from .catalog import Catalog, _IndexPaths, _validate_paths
 from .client import Destination, ReplicaGroup, _destination, _query_data
 from .errors import ProjectionError, ReplayError, WorkspaceUnavailable, _optional
 from .models import Contract, Key, Row, _require_model
 from .observability.signals import _duration, telemetry
 from .plans import DatasetPlan
-from .query import View, _apply_indexes, _index_paths, _index_plan, read
+from .query import (
+    View,
+    _apply_indexes,
+    _index_paths,
+    _index_plan,
+    _read,
+    _SharedRows,
+    explain,
+    read,
+)
 from .replica import Replica
 from .storage import _ownership
 from .timing import _DEFAULT_STREAM, StreamSettings
@@ -77,6 +86,7 @@ class _BulkReads:
 _bulk_reads = _BulkReads(4)
 
 _catalogs = TypeAdapter(dict[str, Catalog])
+_views = TypeAdapter(View)
 
 
 @dataclass
@@ -84,7 +94,7 @@ class _Channel:
     path: str
     model: type[BaseModel]
     open: Callable[[ExitStack], Destination]
-    indexes: tuple[str, ...]
+    indexes: _IndexPaths
     configure: Callable[[dict[str, str]], None]
     status: Status = "connecting"
     catalog: Catalog | None = None
@@ -105,7 +115,7 @@ class LocalRepository[T: BaseModel]:
         path: Private SQLite path derived from identity.
         model: Local row payload model.
         query: Frozen wire selection.
-        indexes: Distinct paths to index after catalog validation.
+        indexes: Paths or LocalIndex definitions to install after catalog validation.
     """
 
     def __init__(
@@ -115,10 +125,11 @@ class LocalRepository[T: BaseModel]:
         path: str,
         model: type[T],
         query: RootModel[JsonValue],
-        indexes: tuple[str, ...],
+        indexes: _IndexPaths,
     ):
         self._client = client
         self._replica: Replica[T]
+        self._watch_reads: dict[tuple[asyncio.Event, bytes], _SharedRows] = {}
 
         def bind(stack: ExitStack) -> Destination:
             self._replica = stack.enter_context(Replica(model, path))
@@ -174,6 +185,21 @@ class LocalRepository[T: BaseModel]:
                 raise WorkspaceUnavailable("subscription replaced during read")
             raise ReplayError("subscription changed during read")
         return result
+
+    async def explain(self, view: View) -> tuple[str, ...]:
+        """Inspect the local query plan on the workspace worker.
+
+        Args:
+            view: Local filter, ordering and page to inspect.
+
+        Returns:
+            SQLite plan details without rows or bound values.
+
+        Raises:
+            WorkspaceUnavailable: No confirmed replica is available.
+            ValueError: The view violates the catalog.
+        """
+        return await self._local(lambda replica, catalog: explain(replica, catalog, view), False)
 
     async def get(self, key: str, *, require_ready: bool = False) -> Row[T] | None:
         """Look up one local record without a network request.
@@ -241,6 +267,29 @@ class LocalRepository[T: BaseModel]:
                 slots.changed.notify_all()
             raise
 
+    async def _watch_page(
+        self, page: View, changed: asyncio.Event, token: bytes
+    ) -> tuple[Row[T], ...]:
+        """Group only overlapping reads. A repair rotates the event even at the same sequence.
+
+        Each caller keeps its own worker turn and readiness checks. The first caller
+        to finish (or cancel) retires the group before yielding to a slow consumer.
+        """
+        key = (changed, token)
+        shared = self._watch_reads.setdefault(key, _SharedRows())
+
+        def load(replica: Replica[T], catalog: Catalog) -> tuple[Row[T], ...]:
+            # A commit may have run between two waiters on the worker.
+            return _read(
+                replica, catalog, page, shared if self._channel.changed is changed else None
+            )
+
+        try:
+            return await self._local(load, True)
+        finally:
+            if self._watch_reads.get(key) is shared:
+                del self._watch_reads[key]
+
     async def watch(self, view: View | None = None) -> AsyncGenerator[tuple[Row[T], ...]]:
         """Read the current page and refresh it when the subscription changes.
 
@@ -249,8 +298,9 @@ class LocalRepository[T: BaseModel]:
 
         Yields:
             The current page immediately, then refreshed pages, including empty
-            ones. Several commits can produce a single refresh. Use aclosing()
-            when leaving the loop early.
+            ones. Overlapping watches of the same page of up to 1,000 rows can share
+            a query with independent row models. Several commits can produce a single refresh.
+            Use aclosing() when leaving the loop early.
 
         Raises:
             WorkspaceUnavailable: Readiness was lost. Wait for recovery and start
@@ -258,11 +308,17 @@ class LocalRepository[T: BaseModel]:
         """
         channel = self._channel
         interruptions = channel.interruptions
+        page = view or View()
+        # Python equality conflates booleans and numbers in filter operands.
+        token = _views.dump_json(page) if page.limit <= _BULK_ROWS else None
         while channel.interruptions == interruptions:
             # Capture the wakeup before reading. Changes during the read or while
             # the consumer is paused then trigger one fresh read on resumption.
             changed = channel.changed
-            yield await self.read(view, require_ready=True)
+            if token is None:
+                yield await self.read(page, require_ready=True)
+            else:
+                yield await self._watch_page(page, changed, token)
             await changed.wait()
         raise WorkspaceUnavailable("subscription interrupted during watch")
 
@@ -378,7 +434,7 @@ class ProjectionClient:
         self._snapshot: str | None = None
 
     def subscribe[T: BaseModel](
-        self, name: str, model: type[T], query: BaseModel, *, indexes: tuple[str, ...] = ()
+        self, name: str, model: type[T], query: BaseModel, *, indexes: _IndexPaths = ()
     ) -> LocalRepository[T]:
         """Register a dataset before entering the client context.
 
@@ -393,7 +449,7 @@ class ProjectionClient:
                 fields must support the server's query catalog.
             query: Server request model copied at registration. Use a View later
                 to filter the synchronized rows locally.
-            indexes: Distinct local SQLite index paths, e.g. ("owner.id",).
+            indexes: Local paths or LocalIndex definitions, e.g. ("owner.id",).
                 Omit with a plan. A bare string is invalid.
 
         Returns:

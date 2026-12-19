@@ -60,7 +60,7 @@ def test_guide_inventory() -> None:
         "operations": 3,
         "reference": 3,
         "record-fingerprints": 1,
-        "workspace": 7,
+        "workspace": 8,
     }
     for path in GUIDES:
         for raw in blocks(path, "json"):
@@ -422,6 +422,13 @@ def test_workspace(
         for i in range(retention):
             example("workspace", i, env)
         assert env["ranked"].filter.field == "custom.rank"
+        from projection_kit.catalog import Catalog
+        from projection_kit.query import configure_indexes, explain
+
+        with Replica(env["BuildSummary"]) as local:
+            catalog = Catalog.from_model(env["BuildSummary"], include={"active", "custom.score"})
+            configure_indexes(local, catalog, (env["score_index"],))
+            assert any("pk_field_" in step for step in explain(local, catalog, env["leaderboard"]))
         assert "42 failed" in capsys.readouterr().out
         with Journal(Ticket) as history:
             env.update(badges_checkpoint=env["watermark"], history_checkpoint=history.watermark)

@@ -99,11 +99,16 @@ In this example, `Selection(team="ci")` requests the team’s records from the p
 | --- | --- |
 | `await builds.get("42")` | A typed `Row[Badge]` or `None`, independent of the list filter. |
 | `await builds.read(view)` | One page of rows from a single committed state. |
+| `await builds.explain(view)` | SQLite's query plan without result rows or filter values. |
 | [`builds.watch(view)`](#watch-a-local-query) | An async iterator of local query results. |
 
 At startup, stored data stays hidden until the server confirms access. During a later outage, confirmed rows remain readable with status `offline`. The workspace cannot learn about permission changes while disconnected. Pass `require_ready=True` to `get` or `read` to reject offline data. Both raise `projection_kit.errors.WorkspaceUnavailable` if the subscription is unavailable, interrupted or replaced during the read. An empty result is still a successful read.
 
 **Filters and ordering.** Use `Group(op="and", terms=(...))` or `Group(op="or", terms=(...))` to nest predicates. The catalog permits scalar fields and operators. Comparisons require the stored JSON type to match the catalog. For example, a numeric filter for `1` excludes `true` and `"1"`. Text `contains` is case-sensitive and literal. Missing and null fields match `is_null`. Without a sort field, `View(direction="desc")` returns keys in descending order. Field sort ties always use ascending keys. The page limit is 1–10,000. Expressions allow 128 nodes and `in` accepts up to 256 values.
+
+**Next page.** For a “load more” button, keep the current `view`. When `page` is nonempty, set `view = view.following(page[-1])` and call `page = await builds.read(view)`. Stop on an empty page. For a jump to an arbitrary page, use `offset` instead.
+
+The position holds the last row's serialized sort value and key. It survives deletion of that row. Nulls come first for ascending sorts and last for descending sorts. Each page reads current data, so an edit can move a record across the boundary. Restart from the first page when changing filters or order. Keep positions private to the view and user. They contain data and have no role in synchronization or authorization.
 
 ### Connection and storage
 
@@ -189,14 +194,14 @@ async def watch_failures(builds: LocalRepository[Badge]) -> None:
         return
 ```
 
-The first read returns the current page, even when empty. Later reads use the same local SQLite handle. A slow consumer gets the latest committed state when it resumes and can skip intermediate versions. Edits outside the filter can produce an unchanged page. An interruption ends the watch with `WorkspaceUnavailable`, even if the channel recovered at the same sequence while the consumer was busy. The workspace client continues to own reconnection.
+The first read returns the current page, even when empty. Later reads use the same local SQLite handle. Overlapping watches of the same view with a limit of at most 1,000 can share a SQL query. Each receives independent models. Larger pages use the existing bulk reader. A slow consumer gets the latest committed state when it resumes and can skip intermediate versions. Edits outside the filter can produce an unchanged page. An interruption ends the watch with `WorkspaceUnavailable`, even if the channel recovered at the same sequence while the consumer was busy. The workspace client continues to own reconnection.
 
 ### Choose queryable fields
 
 The host can derive a catalog from its public Pydantic model. Select paths explicitly. Adding a model field never makes it queryable automatically.
 
 ```python
-from projection_kit.catalog import Catalog
+from projection_kit.catalog import Catalog, LocalIndex
 
 
 class Owner(Contract):
@@ -209,7 +214,7 @@ class BuildSummary(Contract):
     active: bool
 
 
-catalog = Catalog.from_model(BuildSummary, include={"owner.name", "custom.score"})
+catalog = Catalog.from_model(BuildSummary, include={"owner.name", "custom.score", "active"})
 view = View(filter=Predicate(field="custom.score", op="gte", value=80), sort="owner.name")
 ```
 
@@ -248,9 +253,23 @@ Pass a set even for one field, for example `include={"status"}`. An empty set ex
 
 ### Index frequently queried fields
 
-`indexes=("status",)` builds a SQLite expression index on the catalog field plus the stable record key. For one field, keep the trailing comma. A bare string such as `indexes="status"` raises `ValueError` during registration. Use distinct dot-separated catalog paths such as `("status", "owner.id")`. The workspace worker reconciles indexes on first confirmation, before reporting ready. Changing the tuple reuses the file and receipt. The default empty tuple removes managed indexes. Reserve index names beginning with `pk_field_` for the kit. For a standalone replica call `projection_kit.query.configure_indexes(replica, catalog, ("status",))` on its owning thread.
+Use `indexes=("status",)` for one field. Two strings request two separate indexes. For a query that filters by one field and sorts by another, request one compound index. For example, show active builds with the highest scores first using the `BuildSummary` catalog above.
 
-Pass a concrete Pydantic model to `subscribe`. Both direct and planned indexes must use distinct, valid serialized paths that can hold scalar values. Registration rejects local mistakes before opening files. A valid local path can still be absent from the host catalog. In that case the affected subscription fails and the client reconnects with the valid subscriptions. `wait_until_ready()` still requires every subscription and raises `ProjectionError` with the configuration error as its cause. Equality and range predicates and ascending sorts can use these indexes. SQLite can still scan for unindexed fields, literal substring searches or low-selectivity expressions. Index creation reads existing rows once and each additional index costs disk and write time. Use `EXPLAIN QUERY PLAN` on the SQL and parameters returned by `compile_view` to check a specific view.
+```python
+score_index = LocalIndex(fields=("active", "custom.score"), direction="desc")
+leaderboard = View(
+    filter=Predicate(field="active", op="eq", value=True),
+    sort="custom.score",
+    direction="desc",
+    limit=50,
+)
+```
+
+Pass `indexes=(score_index,)` to `client.subscribe` for that dataset, or set it in the [dataset plan](configuration.md). Put equality fields first and the sort field last. Direction applies only to the last field. The kit appends the ascending key for ties. For a standalone replica, call `projection_kit.query.configure_indexes(replica, catalog, (score_index,))` on its owning thread.
+
+Check `await builds.explain(leaderboard)` on the matching repository. Look for an index search and check for temporary sorts. Continuing from a position can sort a bounded merge of up to three page-sized ranges. An unindexed view can still scan the table. SQLite chooses the plan, and extra indexes cost disk space and write time. [Measure the actual view](performance.md#local-sqlite-pages) before adding more.
+
+Registration rejects a bare string, duplicate definitions and invalid model paths. If the host catalog omits a requested field, the affected subscription fails, healthy subscriptions reconnect and `wait_until_ready()` reports the configuration error. The worker reconciles managed indexes before readiness. Changing indexes reuses the file and receipt. The empty tuple removes managed indexes. Reserve names starting with `pk_field_` for the kit.
 
 ## Configure the hosted service
 

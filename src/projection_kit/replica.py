@@ -178,8 +178,10 @@ class Replica[T: BaseModel](_SQLiteStore):
                 return "current" if frame.through.seq == old.seq else "stale"
             if frame.start != old.seq:
                 raise ReplayError("replay gap")
-            self._discard()
-            self._write(frame.removes, frame.upserts)
+            if self._has_transfer():
+                self._discard()
+            if frame.removes or frame.upserts:
+                self._write(frame.removes, frame.upserts)
             self._save_progress(resume or frame.through)
 
         return "written"
@@ -187,8 +189,11 @@ class Replica[T: BaseModel](_SQLiteStore):
     def _write(self, removes: Iterable[str], upserts: Iterable[Row[T]]) -> None:
         """Apply keyed edits inside the caller's SQLite transaction."""
         self.db.executemany("DELETE FROM items WHERE key=?", ((k,) for k in removes))
+        # Keep the rowid stable so an edit doesn't relocate every index entry.
         self.db.executemany(
-            "INSERT OR REPLACE INTO items(key,payload,leaf_v1,prefix) VALUES(?,?,?,?)",
+            """INSERT INTO items(key,payload,leaf_v1,prefix) VALUES(?,?,?,?)
+               ON CONFLICT(key) DO UPDATE SET
+                   payload=excluded.payload, leaf_v1=excluded.leaf_v1, prefix=excluded.prefix""",
             map(self._encoded, upserts),
         )
 
@@ -351,7 +356,7 @@ class Replica[T: BaseModel](_SQLiteStore):
         """
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            if self.resume != previous or self.db.execute("SELECT 1 FROM transfer").fetchone():
+            if self.resume != previous or self._has_transfer():
                 raise ReplayError("replica changed during repair")
             self._write(removes, upserts)
             try:
@@ -408,6 +413,10 @@ class Replica[T: BaseModel](_SQLiteStore):
                 "INSERT INTO transfer VALUES(?,?,?,?)",
                 (chunk.snapshot, chunk.index + 1, token, expected),
             )
+
+    def _has_transfer(self) -> bool:
+        """Read the transaction's marker so rollback also restores pending cleanup."""
+        return self.db.execute("SELECT 1 FROM transfer").fetchone() is not None
 
     def _discard(self) -> None:
         self.db.execute("DELETE FROM transfer")

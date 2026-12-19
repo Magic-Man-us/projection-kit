@@ -14,12 +14,16 @@ A projection is a collection of typed records with stable keys. A snapshot descr
 
 ## Open work
 
+- Investigate [cold-start deadline misses](performance.md#local-sqlite-pages) with 100 simultaneous readers. Measure server preparation, worker admission and local verification separately.
+
 - Measure [durable recovery](merkle.md#durable-server-repair) during simultaneous reconnects with sustained writes, limited bandwidth and checkpoint eviction above 128 scopes.
 - Test a browser client against a hosted publisher, including cancellation, permission changes and numeric precision limits.
 - Define shared tests for durable installation, live subscriptions, multiplexing and repair before adding another client. See the [current client capabilities](clients.md#choose-an-integration).
 - Have a new contributor follow the [ticket demo](getting-started.md#run-the-whole-path) and adapt it to a second model.
 
 ## Prior verification
+
+- [Local page tests](../tests/workspace/test_query.py) cover compound indexes, nulls, ties and deletion between reads. [Workspace tests](../tests/workspace/test_workspace.py) check concurrent watches and isolation. [Recovery tests](../tests/recovery/test_maintenance.py) check in-place edits and interrupted staging. See [local measurements](performance.md#local-sqlite-pages).
 
 The [local matrix](reference.md#maintenance-checks) passed 568 tests and 68 subtests per environment on Python 3.12–3.14 and on 3.12 with minimum direct dependencies. Each run used SQLite, PostgreSQL and MySQL. The 20 opt-in benchmarks were skipped. All 17 TypeScript tests passed.
 

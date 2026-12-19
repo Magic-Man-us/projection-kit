@@ -133,14 +133,25 @@ def test_mixed_json_types(
 ) -> None:
     import json
 
-    catalog = Catalog(fields=(FilterField(key="mixed", label="Mixed", kind=kind, operators=(op,)),))
+    from projection_kit.catalog import LocalIndex
+    from projection_kit.query import configure_indexes
+
+    catalog = Catalog(
+        fields=(
+            FilterField(key="mixed", label="Mixed", kind=kind, operators=(op,)),
+            FilterField(key="rank", label="Rank", kind="number", operators=("eq",)),
+        )
+    )
     view = View(filter=Predicate(field="mixed", op=op, value=value))
     sql, args = compile_view(catalog, view)
     with closing(Replica(Ticket)) as replica:
         for key, raw in (("bool", True), ("number", 1), ("text", "1"), ("array", [1])):
             payload = json.dumps({"key": key, "value": {"mixed": raw}})
             replica.db.execute("INSERT INTO items(key,payload) VALUES(?,?)", (key, payload))
-        assert [json.loads(r[0])["key"] for r in replica.db.execute(sql, args)] == expected
+        replica.db.commit()
+        for indexes in ((), (LocalIndex(fields=("mixed", "rank")),)):
+            configure_indexes(replica, catalog, indexes)
+            assert [json.loads(r[0])["key"] for r in replica.db.execute(sql, args)] == expected
 
 
 def test_descending_keys_and_nested_index() -> None:
@@ -324,3 +335,126 @@ def test_numeric_limits_preserve_order_and_progress() -> None:
         for indexes in ((), ("rank",)):
             configure_indexes(replica, catalog, indexes)
             assert read(replica, catalog, View(sort="rank")) == valid[::-1]
+
+
+def test_compound_index_uses_equality_prefix_and_stable_direction() -> None:
+    from projection_kit.catalog import LocalIndex
+    from projection_kit.plans import DatasetSettings
+    from projection_kit.query import configure_indexes, explain
+
+    class Assigned(Ticket):
+        team: str
+
+    catalog = Catalog.from_model(Assigned, include={"status", "team"})
+    spec = LocalIndex(fields=("team", "status"), direction="desc")
+    settings = DatasetSettings.model_validate_json(
+        '{"indexes":[{"fields":["team","status"],"direction":"desc"}]}'
+    )
+    assert settings.indexes == (spec,)
+    with pytest.raises(ValueError):
+        LocalIndex.model_validate({"fields": {"team", "status"}})
+    view = View(
+        filter=Predicate(field="team", op="eq", value="payments"), sort="status", direction="desc"
+    )
+    with closing(Replica(Assigned)) as replica:
+        configure_indexes(replica, catalog, (spec,))
+        plan = explain(replica, catalog, view)
+        assert any("SEARCH items USING INDEX pk_field_" in line for line in plan)
+        assert all("TEMP B-TREE" not in line and "payments" not in line for line in plan)
+        before = replica.db.execute("PRAGMA schema_version").fetchone()
+        configure_indexes(replica, catalog, (spec,))
+        assert replica.db.execute("PRAGMA schema_version").fetchone() == before
+        with pytest.raises(ValueError):
+            configure_indexes(replica, catalog, (LocalIndex(fields=("team", "missing")),))
+        assert explain(replica, catalog, view) == plan
+        configure_indexes(replica, catalog, ())
+        assert all("pk_field_" not in line for line in explain(replica, catalog, view))
+    for fields in ((), ("status", "status"), ("status' --",)):
+        with pytest.raises(ValueError):
+            LocalIndex(fields=fields)
+    with pytest.raises(ValueError, match="duplicate"):
+        DatasetSettings(indexes=("status", LocalIndex(fields=("status",))))
+
+
+@pytest.mark.parametrize("direction", ["asc", "desc"])
+@pytest.mark.parametrize("sort", [None, "details.rank"])
+def test_following_matches_offsets_even_when_boundary_disappears(
+    direction: Literal["asc", "desc"], sort: str | None
+) -> None:
+    from projection_kit import Row
+    from projection_kit.catalog import LocalIndex
+    from projection_kit.models import Cursor, Frame
+    from projection_kit.query import configure_indexes
+
+    class Score(Ticket):
+        details: dict[str, int | None]
+
+    catalog = Catalog.from_model(Score, include={"status", "details.rank"})
+    rows = tuple(
+        Row[Score](
+            key=f"k'{i}",
+            topics=frozenset({"t"}),
+            value=Score(status="skip" if i == 4 else "ok", details={"rank": v} if i else {}),
+        )
+        for i, v in enumerate((None, 2, 0, 2, 3, None, 2, 2**63 - 1, -(2**63)))
+    )
+    view = View(
+        filter=Predicate(field="status", op="in", value=("ok", "also")),
+        sort=sort,
+        direction=direction,
+        limit=2,
+    )
+    with closing(Replica(Score)) as local:
+        local.apply(Frame[Score](start=None, through=Cursor(binding="x", seq=1), upserts=rows))
+        expected = read(local, catalog, view.model_copy(update={"limit": 100}))
+        assert len(expected) == 8
+        for indexed in (False, True):
+            if indexed:
+                configure_indexes(
+                    local,
+                    catalog,
+                    (LocalIndex(fields=("status", "details.rank"), direction=direction),),
+                )
+            current = view
+            for start in range(0, len(expected), view.limit):
+                page = read(local, catalog, current)
+                assert page == expected[start : start + view.limit]
+                current = View.model_validate_json(current.following(page[-1]).model_dump_json())
+                sql, params = compile_view(catalog, current)
+                assert page[-1].key not in sql
+                assert (
+                    tuple(local.decode(p) for (p,) in local.db.execute(sql, params))
+                    == expected[start + 2 : start + 4]
+                )
+            assert not read(local, catalog, current)
+        after = view.following(expected[1])
+        local.apply(
+            Frame[Score](
+                start=1, through=Cursor(binding="x", seq=2), upserts=(), removes=(expected[1].key,)
+            )
+        )
+        assert read(local, catalog, after) == expected[2:4]
+        with pytest.raises(ValueError, match="offset"):
+            View.model_validate({**after.model_dump(), "offset": 1})
+
+
+def test_float_boundary_uses_sqlite_json_rounding() -> None:
+    from projection_kit import Row
+    from projection_kit.models import Cursor, Frame
+
+    class Sample(Ticket):
+        rank: float
+
+    catalog = Catalog.from_model(Sample, include={"rank"})
+    # SQLite 3.46 rounds this decimal differently from a bound Python float.
+    rows = tuple(
+        Row[Sample](key=key, topics=frozenset({"x"}), value=Sample(status="ok", rank=rank))
+        for key, rank in (("a", 0.06024024502137049), ("b", 0.06024024502137049), ("c", 1.0))
+    )
+    with Replica(Sample) as local:
+        local.apply(Frame[Sample](start=None, through=Cursor(binding="a", seq=1), upserts=rows))
+        view = View(sort="rank", limit=1)
+        for row in rows:
+            assert read(local, catalog, view) == (row,)
+            view = view.following(row)
+        assert not read(local, catalog, view)
